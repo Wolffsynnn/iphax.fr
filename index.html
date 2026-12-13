@@ -913,9 +913,9 @@
             </div>
           </div>
           <div class="dev-tool-card">
-            <div class="dev-tool-icon">🔥</div>
+            <div class="dev-tool-icon">⚡</div>
             <div class="dev-tool-info">
-              <h3>État Firebase</h3>
+              <h3>État Supabase</h3>
               <p id="dev-firebase-status">Vérification…</p>
             </div>
           </div>
@@ -1072,67 +1072,13 @@
 </section>
 
 
-<!-- FIREBASE -->
+<!-- SUPABASE -->
 <script type="module">
-
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-
-  import {
-    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-    signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider,
-    onAuthStateChanged, updateProfile, signOut, EmailAuthProvider,
-    reauthenticateWithCredential, updatePassword
-  } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-
-  import {
-    getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp,
-    collection, addDoc, query, orderBy, where, limit, onSnapshot, getDocs
-  } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
-
-  const firebaseConfig = {
-    apiKey: "AIzaSyCwE5cumxgs8yB_6ZZM49-5qZ1hy0k5plA",
-    authDomain: "iphax-ac57b.firebaseapp.com",
-    projectId: "iphax-ac57b",
-    storageBucket: "iphax-ac57b.firebasestorage.app",
-    messagingSenderId: "598455617044",
-    appId: "1:598455617044:web:1ef068dd645bd4311f0901"
-  };
-
-  const app = initializeApp(firebaseConfig);
-  window.iphaxAuth = getAuth(app);
-  window.iphaxDb = getFirestore(app);
-
-  window.fbAuthFns = {
-    createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup,
-    signInWithRedirect, getRedirectResult, GoogleAuthProvider, onAuthStateChanged,
-    updateProfile, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword
-  };
-
-  window.fbDbFns = {
-    doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp,
-    collection, addDoc, query, orderBy, where, limit, onSnapshot, getDocs
-  };
-
-  console.log("✅ Firebase prêt");
+  import "/src/supabaseClient.js";
   import("/src/intro-shader.js").catch(e => console.warn("intro-shader :", e));
   import("/src/theme-bg.js").catch(e => console.warn("theme-bg :", e));
   import("/src/credits.js").catch(e => console.warn("credits :", e));
   await import("/src/main.js");
-
-return (
-    <div>
-      {/* Votre contenu existant */}
-
-      {/* LE BOUTON À AJOUTER : */}
-      <button 
-        onClick={activerNotifications} 
-        style={{ padding: '10px 20px', backgroundColor: '#0070f3', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', marginTop: '20px' }}
-      >
-        Activer les notifications
-      </button>
-    </div>
-  );
-  
 </script>
 
 </body>

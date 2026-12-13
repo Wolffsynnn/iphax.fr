@@ -1,26 +1,15 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// IPHAX — main.js COMPLET ET PROPRE
+// IPHAX — main.js COMPLET (MIGRÉ SUPABASE) — PARTIE 1/2
 // ═══════════════════════════════════════════════════════════════════════════
-console.log('🚀 main.js démarré');
+import { supabase } from './supabaseClient.js';
+
+console.log('🚀 main.js démarré (Supabase)');
 
 // 🛡️ Sécurité anti-reload SPA
 document.addEventListener('submit', e => {
   if (e.target.matches('#chat-form, #chat-eco-form')) return;
   e.preventDefault();
 });
-
-const auth = window.iphaxAuth;
-const db = window.iphaxDb;
-const {
-  createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  signInWithPopup, signInWithRedirect, getRedirectResult,
-  GoogleAuthProvider, onAuthStateChanged, updateProfile, signOut,
-  EmailAuthProvider, reauthenticateWithCredential, updatePassword
-} = window.fbAuthFns;
-const {
-  doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp,
-  collection, addDoc, query, orderBy, where, limit, onSnapshot, getDocs
-} = window.fbDbFns;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // NOTIFICATIONS
@@ -48,6 +37,7 @@ function notify(msg, type = 'auto', duration = 3500) {
   container.appendChild(toast);
   setTimeout(() => { toast.classList.add('iphax-toast-out'); setTimeout(() => toast.remove(), 250); }, duration);
 }
+window._iphaxNotify = notify;
 window.alert = (msg) => notify(msg, 'auto');
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -100,15 +90,23 @@ function showError(id, msg) { const el = $(id); if (el) el.textContent = msg; }
 function clearError(id) { const el = $(id); if (el) el.textContent = ''; }
 function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text == null ? '' : String(text); return div.innerHTML; }
 function calculerAge(date) { const auj = new Date(), naiss = new Date(date); let age = auj.getFullYear() - naiss.getFullYear(); const m = auj.getMonth() - naiss.getMonth(); if (m < 0 || (m === 0 && auj.getDate() < naiss.getDate())) age--; return age; }
-function toDate(ts) { if (!ts) return null; return ts.toDate ? ts.toDate() : new Date(ts); }
+function toDate(ts) { if (!ts) return null; return ts instanceof Date ? ts : new Date(ts); }
+function toMs(ts) { const d = toDate(ts); return d ? d.getTime() : 0; }
 function formatTime(ts) { const d = toDate(ts); return d ? d.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }) : ''; }
 function formatDate(ts) { const d = toDate(ts); return d ? d.toLocaleDateString('fr-FR', { day:'2-digit', month:'short' }) : ''; }
 function getMonthKey(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
 function getDaysInMonth(d) { return new Date(d.getFullYear(), d.getMonth()+1, 0).getDate(); }
 function formatMonthTitle(d) { const mois = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre']; return `${mois[d.getMonth()]} ${d.getFullYear()}`; }
-function traductError(code, raw) {
-  const errors = { 'auth/email-already-in-use':'📧 Email déjà utilisé.','auth/invalid-email':'📧 Email invalide.','auth/weak-password':'🔑 Mot de passe trop faible.','auth/user-not-found':'👤 Aucun compte.','auth/wrong-password':'🔑 Mot de passe incorrect.','auth/invalid-credential':'🔑 Email ou mot de passe incorrect.','auth/too-many-requests':'⏳ Trop de tentatives.','auth/network-request-failed':'📡 Problème de connexion.','auth/popup-closed-by-user':'❌ Connexion annulée.','auth/popup-blocked':'🚫 Popup bloquée.','auth/unauthorized-domain':'🚫 Domaine non autorisé.','permission-denied':'🔒 Pas la permission.' };
-  return errors[code] || `⚠️ Erreur : ${code || raw || 'inconnue'}`;
+function traductError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  if (msg.includes('already registered') || msg.includes('already exists')) return '📧 Email déjà utilisé.';
+  if (msg.includes('invalid email')) return '📧 Email invalide.';
+  if (msg.includes('password') && msg.includes('weak')) return '🔑 Mot de passe trop faible.';
+  if (msg.includes('invalid login credentials')) return '🔑 Email ou mot de passe incorrect.';
+  if (msg.includes('too many requests') || msg.includes('rate limit')) return '⏳ Trop de tentatives.';
+  if (msg.includes('network') || msg.includes('fetch')) return '📡 Problème de connexion.';
+  if (msg.includes('permission') || msg.includes('row-level security')) return '🔒 Pas la permission.';
+  return `⚠️ Erreur : ${err?.message || 'inconnue'}`;
 }
 function roleCompatibleAvecBulle(r, b) { return (ROLES_PAR_BULLE[b] || ['membre']).includes(r); }
 function bulleDepuisRole(r) { for (const [b, roles] of Object.entries(ROLES_PAR_BULLE)) if (roles.includes(r)) return b; return 'membre'; }
@@ -144,7 +142,7 @@ function openModal(html, onMount) {
 // INTRO + ROUTAGE
 // ═══════════════════════════════════════════════════════════════════════════
 $('btn-continuer')?.addEventListener('click', async () => {
-  let w = 0; while (!authReady && w < 2000) { await new Promise(r => setTimeout(r, 50)); w += 50; }
+  let w = 0; while (!authReady && w < 2500) { await new Promise(r => setTimeout(r, 50)); w += 50; }
   const goNext = () => {
     if (currentUser && currentUserData) routeUser(currentUserData);
     else if (currentUser) showScreen('screen-cgu');
@@ -157,7 +155,7 @@ $('btn-continuer')?.addEventListener('click', async () => {
   }
 });
 function routeUser(data) {
-  if (!data.cguAccepted) { showScreen('screen-cgu'); return; }
+  if (!data.cgu_accepted) { showScreen('screen-cgu'); return; }
   const role = data.role || 'membre';
   if (aAccesAdmin(role)) { showScreen('app-admin'); setTimeout(initAdmin, 100); }
   else if (estEcoutant(role)) { showScreen('app-ecoutant'); setTimeout(initEcoutant, 100); }
@@ -206,77 +204,59 @@ formSignup?.addEventListener('submit', async e => {
   if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) return showError('signup-error', '🔑 1 lettre + 1 chiffre minimum.');
   if (!/^[A-Za-z][A-Za-z0-9._-]{2,23}$/.test(username)) return showError('signup-error', '👤 Nom d\'utilisateur invalide.');
   try {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    await updateProfile(cred.user, { displayName: username });
-    const userData = { uid: cred.user.uid, email: cred.user.email, username, displayName, birthdate, age, role: 'membre', cguAccepted: false, createdAt: serverTimestamp(), lastUsernameChange: null, lastDisplayNameChange: null };
-    await setDoc(doc(db, 'users', cred.user.uid), userData);
-    await setDoc(doc(db, 'users-public', cred.user.uid), { username, displayName, avatar: '🌙' });
-    currentUser = cred.user; currentUserData = userData;
+    const { data: available } = await supabase.rpc('is_username_available', { p_username: username });
+    if (available === false) return showError('signup-error', '❌ Ce nom d\'utilisateur est déjà pris.');
+
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { username, display_name: displayName, birthdate, age }
+      }
+    });
+    if (error) throw error;
+    if (!data.session) {
+      notify('📧 Vérifie ta boîte mail pour confirmer ton inscription.', 'info', 6000);
+      return;
+    }
+    currentUser = data.user;
+    const { data: profile } = await supabase.from('profiles').select('*').eq('id', data.user.id).single();
+    currentUserData = profile || { id: data.user.id, email, username, display_name: displayName, birthdate, age, role: 'membre', cgu_accepted: false };
     showScreen('screen-cgu');
-  } catch (error) { showError('signup-error', traductError(error.code, error.message)); }
+  } catch (error) { showError('signup-error', traductError(error)); }
 });
 formLogin?.addEventListener('submit', async e => {
   e.preventDefault(); clearError('login-error');
   const email = $('login-email').value.trim(), password = $('login-password').value;
   try {
-    const cred = await signInWithEmailAndPassword(auth, email, password);
-    const snap = await getDoc(doc(db, 'users', cred.user.uid));
-    if (!snap.exists()) { showError('login-error', '⚠️ Profil incomplet.'); await signOut(auth); return; }
-    const data = snap.data();
-    const role = data.role || 'membre';
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    const { data: profile, error: profErr } = await supabase.from('profiles').select('*').eq('id', data.user.id).single();
+    if (profErr || !profile) { showError('login-error', '⚠️ Profil incomplet.'); await supabase.auth.signOut(); return; }
+    const role = profile.role || 'membre';
     if (!roleCompatibleAvecBulle(role, currentBulle)) {
-      await signOut(auth);
+      await supabase.auth.signOut();
       const vrai = LABELS_ESPACES[bulleDepuisRole(role)], rl = LABELS_ROLES[role] || role;
       showError('login-error', `🚫 Mauvais espace ! Compte ${rl}. Utilise la bulle « ${vrai} ».`);
       return;
     }
-    currentUser = cred.user; currentUserData = data;
-    routeUser(data);
-  } catch (error) { showError('login-error', traductError(error.code, error.message)); }
+    currentUser = data.user; currentUserData = profile;
+    routeUser(profile);
+  } catch (error) { showError('login-error', traductError(error)); }
 });
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-async function handleGoogleUser(user, bulle) {
-  const ref = doc(db, 'users', user.uid);
-  const snap = await getDoc(ref);
-  let data;
-  if (!snap.exists()) {
-    data = { uid: user.uid, email: user.email, username: null, displayName: user.displayName || 'Utilisateur', birthdate: null, age: null, role: 'membre', provider: 'google', cguAccepted: false, createdAt: serverTimestamp() };
-    await setDoc(ref, data);
-    await setDoc(doc(db, 'users-public', user.uid), { username: null, displayName: user.displayName || 'Utilisateur', avatar: '🌙' });
-  } else data = snap.data();
-  const role = data.role || 'membre';
-  if (!roleCompatibleAvecBulle(role, bulle)) {
-    await signOut(auth); showScreen('screen-auth');
-    setTimeout(() => showError('login-error', `🚫 Mauvais espace. Utilise « ${LABELS_ESPACES[bulleDepuisRole(role)]} ».`), 300);
-    return;
-  }
-  currentUser = user; currentUserData = data;
-  routeUser(data);
-}
 $('btn-google')?.addEventListener('click', async () => {
   clearError('login-error'); clearError('signup-error');
   sessionStorage.setItem('iphax_bulle_choisie', currentBulle);
   try {
-    const result = await signInWithPopup(auth, googleProvider);
-    await handleGoogleUser(result.user, currentBulle);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin }
+    });
+    if (error) throw error;
   } catch (error) {
-    if (['auth/popup-blocked','auth/operation-not-supported-in-this-environment'].includes(error.code)) {
-      try { await signInWithRedirect(auth, googleProvider); return; } catch (e2) { showError('login-error', traductError(e2.code, e2.message)); return; }
-    }
-    showError('login-error', traductError(error.code, error.message));
+    showError('login-error', traductError(error));
   }
 });
-(async () => {
-  try {
-    const result = await getRedirectResult(auth);
-    if (result && result.user) {
-      const bulle = sessionStorage.getItem('iphax_bulle_choisie') || 'membre';
-      sessionStorage.removeItem('iphax_bulle_choisie');
-      await handleGoogleUser(result.user, bulle);
-    }
-  } catch (e) { console.error(e); }
-})();
 
 // CGU
 const cguText = $('cgu-text'), cguCheckbox = $('cgu-checkbox'), cguCheckLabel = $('cgu-check-label');
@@ -289,15 +269,20 @@ cguText?.addEventListener('scroll', () => {
 });
 cguCheckbox?.addEventListener('change', () => { btnAcceptCgu.disabled = !cguCheckbox.checked; });
 btnRefuseCgu?.addEventListener('click', () => {
-  signOut(auth).then(() => { currentUser = null; currentUserData = null; showScreen('screen-intro'); });
+  supabase.auth.signOut().then(() => { currentUser = null; currentUserData = null; showScreen('screen-intro'); });
   if (cguCheckbox) { cguCheckbox.checked = false; cguCheckbox.disabled = true; cguCheckLabel.classList.add('disabled'); btnAcceptCgu.disabled = true; cguUnlocked = false; }
 });
 btnAcceptCgu?.addEventListener('click', async () => {
   if (!currentUser) return;
   try {
-    await updateDoc(doc(db, 'users', currentUser.uid), { cguAccepted: true, cguAcceptedAt: serverTimestamp(), cguVersion: '1.0' });
-    currentUserData.cguAccepted = true;
-    await logAction('cgu', `<strong>${escapeHtml(currentUserData?.displayName || 'Utilisateur')}</strong> a accepté les CGU v1.0`);
+    const { error } = await supabase.from('profiles').update({
+      cgu_accepted: true,
+      cgu_accepted_at: new Date().toISOString(),
+      cgu_version: '1.0'
+    }).eq('id', currentUser.id);
+    if (error) throw error;
+    currentUserData.cgu_accepted = true;
+    await logAction('cgu', `<strong>${escapeHtml(currentUserData?.display_name || 'Utilisateur')}</strong> a accepté les CGU v1.0`);
     routeUser(currentUserData);
   } catch (e) { notify('Erreur : ' + e.message, 'error'); }
 });
@@ -333,8 +318,7 @@ bindBack('btn-back-perso', 'app-membre', 'perso');
 bindBack('btn-back-perso-journal', 'app-membre', 'perso');
 bindBack('btn-back-perso-objectifs', 'app-membre', 'perso');
 bindBack('btn-back-perso-rappels', 'app-membre', 'perso');
-bindBack('btn-back-fil-detail', 'app-membre', 'public');
-bindBack('btn-back-chat', 'app-membre', 'ecouter');
+bindBack('btn-back-fils', 'app-membre', 'fils');
 bindBack('btn-back-chat-eco', 'app-ecoutant', 'conversations');
 bindBack('btn-back-fils-eco', 'app-ecoutant', 'fils');
 bindBack('btn-back-fils-admin', 'app-admin', 'admin-fils');
@@ -355,7 +339,8 @@ function initMembre() {
     });
   });
   startEcoNewsListener('news-dynamic');
-  $('btn-fil-general')?.addEventListener('click', () => openFil('general', 'membre'), { once: true });
+  const bfg = $('btn-fil-general');
+  if (bfg && !bfg.dataset.bound) { bfg.dataset.bound = '1'; bfg.addEventListener('click', () => openFil('general', 'membre')); }
   loadFilsTheraMembre();
   const bindOnce = (id, evt, fn) => {
     const el = $(id);
@@ -405,11 +390,22 @@ function renderMoodTable() {
 }
 async function loadMoodData() {
   if (!currentUser) return;
-  try { const snap = await getDoc(doc(db, 'users', currentUser.uid, 'moods', getMonthKey(moodMonth))); moodData = snap.exists() ? (snap.data().cells || {}) : {}; } catch (e) { moodData = {}; }
+  try {
+    const { data } = await supabase.from('moods').select('cells').eq('user_id', currentUser.id).eq('month_key', getMonthKey(moodMonth)).maybeSingle();
+    moodData = data?.cells || {};
+  } catch (e) { moodData = {}; }
 }
 async function saveMoodData() {
   if (!currentUser) return;
-  try { await setDoc(doc(db, 'users', currentUser.uid, 'moods', getMonthKey(moodMonth)), { cells: moodData, updatedAt: serverTimestamp() }, { merge: true }); } catch (e) { notify('Impossible d\'enregistrer.', 'error'); }
+  try {
+    const { error } = await supabase.from('moods').upsert({
+      user_id: currentUser.id,
+      month_key: getMonthKey(moodMonth),
+      cells: moodData,
+      updated_at: new Date().toISOString()
+    }, { onConflict: 'user_id,month_key' });
+    if (error) throw error;
+  } catch (e) { notify('Impossible d\'enregistrer.', 'error'); }
 }
 async function initMoodTracker() { renderMoodLegend(); await loadMoodData(); renderMoodTable(); }
 function openMoodPicker(day, elementId) {
@@ -442,22 +438,22 @@ $('mood-next')?.addEventListener('click', async () => { moodMonth.setMonth(moodM
 async function loadJournal() {
   const list = $('journal-list'); if (!list || !currentUser) return;
   try {
-    const q = query(collection(db, 'users', currentUser.uid, 'journal'), orderBy('createdAt', 'desc'), limit(50));
-    const snap = await getDocs(q);
-    journalCache = []; snap.forEach(d => journalCache.push({ id: d.id, ...d.data() }));
+    const { data, error } = await supabase.from('journal_entries').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(50);
+    if (error) throw error;
+    journalCache = data || [];
     if (journalCache.length === 0) { list.innerHTML = '<p class="empty-state">Aucune note pour l\'instant. Écris ta première 💙</p>'; return; }
     list.innerHTML = journalCache.map(e => {
-      const date = toDate(e.createdAt) || new Date();
+      const date = toDate(e.created_at) || new Date();
       const ds = date.toLocaleDateString('fr-FR', { day:'2-digit', month:'long', year:'numeric' });
       const preview = (e.content || '').substring(0, 180);
-      return `<div class="journal-entry" data-id="${e.id}"><div class="journal-entry-header"><span class="journal-entry-date">${ds}</span><span class="journal-entry-mood">${e.moodEmoji || ''}</span></div><div class="journal-entry-title">${escapeHtml(e.title || 'Sans titre')}</div><div class="journal-entry-preview">${escapeHtml(preview)}${preview.length>=180?'…':''}</div><span class="journal-entry-badge ${e.shared?'shared':'private'}">${e.shared?'🔓 Partagé':'🔒 Privé'}</span></div>`;
+      return `<div class="journal-entry" data-id="${e.id}"><div class="journal-entry-header"><span class="journal-entry-date">${ds}</span><span class="journal-entry-mood">${e.mood_emoji || ''}</span></div><div class="journal-entry-title">${escapeHtml(e.title || 'Sans titre')}</div><div class="journal-entry-preview">${escapeHtml(preview)}${preview.length>=180?'…':''}</div><span class="journal-entry-badge ${e.shared?'shared':'private'}">${e.shared?'🔓 Partagé':'🔒 Privé'}</span></div>`;
     }).join('');
     list.querySelectorAll('.journal-entry').forEach(el => el.addEventListener('click', () => openJournalEntry(el.dataset.id)));
   } catch (e) { list.innerHTML = '<p class="empty-state">⚠️ Erreur.</p>'; }
 }
 function openJournalEntry(id) {
   const entry = journalCache.find(e => e.id === id); if (!entry) return;
-  const date = toDate(entry.createdAt) || new Date();
+  const date = toDate(entry.created_at) || new Date();
   const ds = date.toLocaleDateString('fr-FR', { day:'2-digit', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' });
   const overlay = openModal(`
     <div class="modal">
@@ -467,7 +463,7 @@ function openJournalEntry(id) {
     </div>`);
   overlay.querySelector('#jd').addEventListener('click', async () => {
     if (!confirm('Supprimer cette note ?')) return;
-    try { await deleteDoc(doc(db, 'users', currentUser.uid, 'journal', id)); overlay.remove(); await loadJournal(); } catch (e) { notify('Erreur', 'error'); }
+    try { await supabase.from('journal_entries').delete().eq('id', id).eq('user_id', currentUser.id); overlay.remove(); await loadJournal(); } catch (e) { notify('Erreur', 'error'); }
   });
 }
 $('btn-new-journal')?.addEventListener('click', () => {
@@ -498,7 +494,13 @@ $('btn-new-journal')?.addEventListener('click', () => {
   overlay.querySelector('#jsave').addEventListener('click', async () => {
     const title = overlay.querySelector('#jtitle').value.trim(), content = overlay.querySelector('#jcontent').value.trim();
     if (!content) { notify('Écris quelque chose', 'warning'); return; }
-    try { await addDoc(collection(db, 'users', currentUser.uid, 'journal'), { title: title || 'Sans titre', content, shared: privacy === 'shared', moodEmoji: mood, createdAt: serverTimestamp() }); overlay.remove(); await loadJournal(); } catch (e) { notify('Erreur', 'error'); }
+    try {
+      const { error } = await supabase.from('journal_entries').insert({
+        user_id: currentUser.id, title: title || 'Sans titre', content, shared: privacy === 'shared', mood_emoji: mood
+      });
+      if (error) throw error;
+      overlay.remove(); await loadJournal();
+    } catch (e) { notify('Erreur', 'error'); }
   });
 });
 
@@ -506,18 +508,18 @@ $('btn-new-journal')?.addEventListener('click', () => {
 async function loadObjectifs() {
   const list = $('objectifs-list'); if (!list || !currentUser) return;
   try {
-    const q = query(collection(db, 'users', currentUser.uid, 'objectifs'), orderBy('createdAt', 'desc'), limit(100));
-    const snap = await getDocs(q);
-    objectifsCache = []; snap.forEach(d => objectifsCache.push({ id: d.id, ...d.data() }));
+    const { data, error } = await supabase.from('objectifs').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(100);
+    if (error) throw error;
+    objectifsCache = data || [];
     if (objectifsCache.length === 0) { list.innerHTML = '<p class="empty-state">Aucun objectif.</p>'; return; }
     list.innerHTML = objectifsCache.map(o => `<div class="objectif-item ${o.done?'done':''}" data-id="${o.id}"><button class="objectif-check" data-id="${o.id}"></button><span class="objectif-text">${escapeHtml(o.text)}</span><button class="objectif-delete" data-id="${o.id}">🗑️</button></div>`).join('');
     list.querySelectorAll('.objectif-check').forEach(btn => btn.addEventListener('click', async e => {
       e.stopPropagation(); const item = objectifsCache.find(o => o.id === btn.dataset.id); if (!item) return;
-      try { await updateDoc(doc(db, 'users', currentUser.uid, 'objectifs', btn.dataset.id), { done: !item.done }); await loadObjectifs(); } catch (e) {}
+      try { await supabase.from('objectifs').update({ done: !item.done }).eq('id', btn.dataset.id).eq('user_id', currentUser.id); await loadObjectifs(); } catch (e) {}
     }));
     list.querySelectorAll('.objectif-delete').forEach(btn => btn.addEventListener('click', async e => {
       e.stopPropagation(); if (!confirm('Supprimer ?')) return;
-      try { await deleteDoc(doc(db, 'users', currentUser.uid, 'objectifs', btn.dataset.id)); await loadObjectifs(); } catch (e) {}
+      try { await supabase.from('objectifs').delete().eq('id', btn.dataset.id).eq('user_id', currentUser.id); await loadObjectifs(); } catch (e) {}
     }));
   } catch (e) { list.innerHTML = '<p class="empty-state">⚠️ Erreur.</p>'; }
 }
@@ -529,7 +531,7 @@ $('btn-new-objectif')?.addEventListener('click', () => {
   overlay.querySelector('#osave').addEventListener('click', async () => {
     const text = overlay.querySelector('#otext').value.trim();
     if (!text) { notify('Écris ton objectif', 'warning'); return; }
-    try { await addDoc(collection(db, 'users', currentUser.uid, 'objectifs'), { text, done: false, createdAt: serverTimestamp() }); overlay.remove(); await loadObjectifs(); } catch (e) { notify('Erreur', 'error'); }
+    try { await supabase.from('objectifs').insert({ user_id: currentUser.id, text, done: false }); overlay.remove(); await loadObjectifs(); } catch (e) { notify('Erreur', 'error'); }
   });
 });
 
@@ -537,13 +539,14 @@ $('btn-new-objectif')?.addEventListener('click', () => {
 async function loadRappels() {
   const list = $('rappels-list'); if (!list || !currentUser) return;
   try {
-    const q = query(collection(db, 'users', currentUser.uid, 'rappels'), orderBy('createdAt', 'desc'), limit(100));
-    const snap = await getDocs(q); const rappels = []; snap.forEach(d => rappels.push({ id: d.id, ...d.data() }));
+    const { data, error } = await supabase.from('rappels').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(100);
+    if (error) throw error;
+    const rappels = data || [];
     if (rappels.length === 0) { list.innerHTML = '<p class="empty-state">Aucun rappel.</p>'; return; }
     list.innerHTML = rappels.map(r => `<div class="rappel-item"><div class="rappel-text">« ${escapeHtml(r.text)} »</div><button class="rappel-delete" data-id="${r.id}">🗑️</button></div>`).join('');
     list.querySelectorAll('.rappel-delete').forEach(btn => btn.addEventListener('click', async () => {
       if (!confirm('Supprimer ?')) return;
-      try { await deleteDoc(doc(db, 'users', currentUser.uid, 'rappels', btn.dataset.id)); await loadRappels(); } catch (e) {}
+      try { await supabase.from('rappels').delete().eq('id', btn.dataset.id).eq('user_id', currentUser.id); await loadRappels(); } catch (e) {}
     }));
   } catch (e) { list.innerHTML = '<p class="empty-state">⚠️ Erreur.</p>'; }
 }
@@ -555,7 +558,7 @@ $('btn-new-rappel')?.addEventListener('click', () => {
   overlay.querySelector('#rsave').addEventListener('click', async () => {
     const text = overlay.querySelector('#rtext').value.trim();
     if (!text) { notify('Écris ton rappel', 'warning'); return; }
-    try { await addDoc(collection(db, 'users', currentUser.uid, 'rappels'), { text, createdAt: serverTimestamp() }); overlay.remove(); await loadRappels(); } catch (e) { notify('Erreur', 'error'); }
+    try { await supabase.from('rappels').insert({ user_id: currentUser.id, text }); overlay.remove(); await loadRappels(); } catch (e) { notify('Erreur', 'error'); }
   });
 });
 
@@ -599,23 +602,33 @@ function openConvForm(type) {
 async function findExistingConversation(type) {
   if (!currentUser) return null;
   try {
-    const q = query(collection(db, 'conversations'), where('memberId', '==', currentUser.uid), where('type', '==', type), where('status', 'in', ['waiting', 'claimed']));
-    const snap = await getDocs(q);
-    if (!snap.empty) {
-      const docs = []; snap.forEach(d => docs.push({ id: d.id, ...d.data() }));
-      docs.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      return docs[0];
-    }
+    const { data } = await supabase.from('conversations').select('*').eq('member_id', currentUser.id).eq('type', type).in('status', ['waiting', 'claimed']).order('created_at', { ascending: false }).limit(1);
+    return (data && data.length > 0) ? data[0] : null;
   } catch (e) {}
   return null;
 }
 async function createConversation(type, fd) {
   if (!currentUser) return null;
   try {
-    const nc = { memberId: currentUser.uid, memberName: currentUserData?.displayName || 'Membre', memberUsername: currentUserData?.username || 'membre', status: 'waiting', claimedBy: null, claimedByName: null, type, motif: fd.motif, urgence: fd.urgence, mots: fd.mots || '', createdAt: serverTimestamp(), claimedAt: null, lastMessage: fd.mots ? fd.mots.substring(0, 60) : '(nouvelle demande)', lastMessageAt: serverTimestamp(), lastMessageFrom: currentUser.uid };
-    const ref = await addDoc(collection(db, 'conversations'), nc);
-    await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Membre')}</strong> a lancé une nouvelle conversation`);
-    return { id: ref.id, ...nc };
+    const nc = {
+      member_id: currentUser.id,
+      member_name: currentUserData?.display_name || 'Membre',
+      member_username: currentUserData?.username || 'membre',
+      status: 'waiting',
+      claimed_by: null,
+      claimed_by_name: null,
+      type,
+      motif: fd.motif,
+      urgence: fd.urgence,
+      mots: fd.mots || '',
+      last_message: fd.mots ? fd.mots.substring(0, 60) : '(nouvelle demande)',
+      last_message_at: new Date().toISOString(),
+      last_message_from: currentUser.id
+    };
+    const { data, error } = await supabase.from('conversations').insert(nc).select().single();
+    if (error) throw error;
+    await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Membre')}</strong> a lancé une nouvelle conversation`);
+    return data;
   } catch (e) { notify('Impossible de créer.', 'error'); return null; }
 }
 async function openMemberChat(type) {
@@ -640,30 +653,40 @@ function startMemberChatListener(convId) {
   if (memberChatUnsub) { memberChatUnsub(); memberChatUnsub = null; }
   const messagesEl = $('chat-messages'); if (!messagesEl) return;
   messagesEl.innerHTML = '<p class="empty-state">Chargement...</p>';
-  const unsubConv = onSnapshot(doc(db, 'conversations', convId), snap => {
-    if (!snap.exists()) return;
-    const data = snap.data(); const sEl = $('chat-subtitle');
+
+  const refreshConvStatus = async () => {
+    const { data } = await supabase.from('conversations').select('status, claimed_by_name').eq('id', convId).maybeSingle();
+    if (!data) return;
+    const sEl = $('chat-subtitle');
     if (data.status === 'waiting') { if (sEl) sEl.textContent = '⏳ En attente…'; }
-    else if (data.status === 'claimed') { if (sEl) sEl.textContent = '💚 ' + (data.claimedByName || 'Écoutant') + ' t\'écoute'; }
+    else if (data.status === 'claimed') { if (sEl) sEl.textContent = '💚 ' + (data.claimed_by_name || 'Écoutant') + ' t\'écoute'; }
     else if (data.status === 'resolved') { if (sEl) sEl.textContent = '✅ Terminée'; }
-  });
-  const q = query(collection(db, 'conversations', convId, 'messages'), orderBy('createdAt', 'asc'), limit(300));
-  const unsubMsgs = onSnapshot(q, snap => {
+  };
+
+  const refreshMsgs = async () => {
     try {
-      if (snap.empty) { messagesEl.innerHTML = '<p class="empty-state">Dis bonjour 💙</p>'; return; }
+      const { data } = await supabase.from('conversation_messages').select('*').eq('conversation_id', convId).order('created_at', { ascending: true }).limit(300);
+      if (!data || data.length === 0) { messagesEl.innerHTML = '<p class="empty-state">Dis bonjour 💙</p>'; return; }
       messagesEl.innerHTML = '';
-      snap.forEach(d => {
-        const msg = d.data(); const isMe = msg.senderId === currentUser.uid;
+      data.forEach(msg => {
+        const isMe = msg.sender_id === currentUser.id;
         const div = document.createElement('div'); div.className = 'chat-msg ' + (isMe ? 'me' : 'them');
-        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.createdAt)}</span>`;
+        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.created_at)}</span>`;
         messagesEl.appendChild(div);
       });
       messagesEl.scrollTop = messagesEl.scrollHeight;
-    } catch (e) {
-      console.error('ERREUR rendu messages:', e);
-    }
-  });
-  memberChatUnsub = () => { unsubConv(); unsubMsgs(); };
+    } catch (e) { console.error('ERREUR rendu messages:', e); }
+  };
+
+  refreshConvStatus();
+  refreshMsgs();
+
+  const ch = supabase.channel(`member-chat-${convId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations', filter: `id=eq.${convId}` }, refreshConvStatus)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_messages', filter: `conversation_id=eq.${convId}` }, refreshMsgs)
+    .subscribe();
+
+  memberChatUnsub = () => { supabase.removeChannel(ch); };
 }
 async function sendMemberMessage(e) {
   e.preventDefault();
@@ -671,18 +694,19 @@ async function sendMemberMessage(e) {
   if (!text || !currentUser || !memberConvId) return;
   input.value = '';
   try {
-    await addDoc(collection(db, 'conversations', memberConvId, 'messages'), {
+    const { error } = await supabase.from('conversation_messages').insert({
+      conversation_id: memberConvId,
       text,
-      senderId: currentUser.uid,
-      senderName: currentUserData?.displayName || 'Membre',
-      senderRole: 'membre',
-      createdAt: serverTimestamp()
+      sender_id: currentUser.id,
+      sender_name: currentUserData?.display_name || 'Membre',
+      sender_role: 'membre'
     });
-    await updateDoc(doc(db, 'conversations', memberConvId), {
-      lastMessage: text.substring(0, 60),
-      lastMessageAt: serverTimestamp(),
-      lastMessageFrom: currentUser.uid
-    });
+    if (error) throw error;
+    await supabase.from('conversations').update({
+      last_message: text.substring(0, 60),
+      last_message_at: new Date().toISOString(),
+      last_message_from: currentUser.id
+    }).eq('id', memberConvId);
   } catch (err) {
     console.error('Erreur sendMessage:', err);
     notify('Erreur : ' + err.message, 'error');
@@ -693,7 +717,7 @@ async function quitMemberChat() {
   if (!confirm('Quitter ?')) return;
   const convId = memberConvId;
   if (memberChatUnsub) { memberChatUnsub(); memberChatUnsub = null; }
-  try { await updateDoc(doc(db, 'conversations', convId), { status: 'abandoned', abandonedAt: serverTimestamp() }); } catch (e) {}
+  try { await supabase.from('conversations').update({ status: 'abandoned', abandoned_at: new Date().toISOString() }).eq('id', convId); } catch (e) {}
   memberConvId = null;
   openPage('app-membre', 'ecouter'); setActiveNav('app-membre', 'ecouter');
 }
@@ -729,84 +753,114 @@ function initEcoutant() {
   loadFilsList('eco');
   const bp = $('btn-proposer-post-eco');
   if (bp && !bp.dataset.bound) { bp.dataset.bound = '1'; bp.addEventListener('click', () => openFil('general', 'eco')); }
-    // Bouton pinceau pour ouvrir/fermer le panel sur mobile
-    const btnPanelToggle = $('btn-panel-toggle');
-    if (btnPanelToggle && !btnPanelToggle.dataset.bound) {
-      btnPanelToggle.dataset.bound = '1';
-      btnPanelToggle.addEventListener('click', () => {
-        const panel = $('chat-eco-panel');
-        if (panel) panel.classList.toggle('open');
-      });
-    }
-  
-    // Bouton × pour fermer le panel sur mobile
-    const btnPanelClose = $('btn-panel-close');
-    if (btnPanelClose && !btnPanelClose.dataset.bound) {
-      btnPanelClose.dataset.bound = '1';
-      btnPanelClose.addEventListener('click', () => {
-        const panel = $('chat-eco-panel');
-        if (panel) panel.classList.remove('open');
-      });
-    }
+  const btnPanelToggle = $('btn-panel-toggle');
+  if (btnPanelToggle && !btnPanelToggle.dataset.bound) {
+    btnPanelToggle.dataset.bound = '1';
+    btnPanelToggle.addEventListener('click', () => { $('chat-eco-panel')?.classList.toggle('open'); });
+  }
+  const btnPanelClose = $('btn-panel-close');
+  if (btnPanelClose && !btnPanelClose.dataset.bound) {
+    btnPanelClose.dataset.bound = '1';
+    btnPanelClose.addEventListener('click', () => { $('chat-eco-panel')?.classList.remove('open'); });
+  }
+}
+
+async function fetchEcoNotesMap(convIds) {
+  if (!convIds || convIds.length === 0) return {};
+  const { data } = await supabase.from('conversation_internal_notes').select('*').in('conv_id', convIds);
+  const map = {};
+  (data || []).forEach(n => { map[n.conv_id] = n; });
+  return map;
 }
 
 function startAttenteListener() {
   if (unsubEcoAttente) unsubEcoAttente();
-  const q = query(collection(db, 'conversations'), where('status', '==', 'waiting'));
-  unsubEcoAttente = onSnapshot(q, snap => { ecoAttenteCache = []; snap.forEach(d => ecoAttenteCache.push({ id: d.id, ...d.data() })); renderAttente(); });
+  const refresh = async () => {
+    const { data } = await supabase.from('conversations').select('*').eq('status', 'waiting');
+    ecoAttenteCache = data || [];
+    renderAttente();
+  };
+  refresh();
+  const ch = supabase.channel('eco-attente')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refresh)
+    .subscribe();
+  unsubEcoAttente = () => supabase.removeChannel(ch);
 }
 function renderAttente() {
   const c = $('convs-en-attente'), badge = $('badge-attente'); if (!c) return;
-  let convs = [...ecoAttenteCache].sort((a, b) => { const uA = a.urgence || 0, uB = b.urgence || 0; if (uB !== uA) return uB - uA; return (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0); });
+  let convs = [...ecoAttenteCache].sort((a, b) => { const uA = a.urgence || 0, uB = b.urgence || 0; if (uB !== uA) return uB - uA; return toMs(a.created_at) - toMs(b.created_at); });
   if (badge) { if (ecoAttenteCache.length > 0) { badge.textContent = ecoAttenteCache.length; badge.style.display = 'inline-block'; } else badge.style.display = 'none'; }
   if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation en attente ✨</p>'; return; }
   c.innerHTML = convs.map(x => {
     const urg = x.urgence || 0;
     const stars = '🔴'.repeat(urg) + '⚪'.repeat(5 - urg);
-    return `<div class="conv-card conv-urgent" data-conv-id="${x.id}"><div class="conv-info"><div class="conv-header-row"><span class="conv-name">${escapeHtml(x.memberName || 'Membre')}</span><span class="conv-urgency">${stars}</span></div><span class="conv-username">@${escapeHtml(x.memberUsername || '')}</span>${x.motif?`<span class="conv-motif">🎯 ${escapeHtml(x.motif)}</span>`:''}${x.mots?`<span class="conv-msg" style="font-style:italic;">"${escapeHtml(x.mots)}"</span>`:''}</div><button class="conv-action" data-claim-id="${x.id}">Prendre</button></div>`;
+    return `<div class="conv-card conv-urgent" data-conv-id="${x.id}"><div class="conv-info"><div class="conv-header-row"><span class="conv-name">${escapeHtml(x.member_name || 'Membre')}</span><span class="conv-urgency">${stars}</span></div><span class="conv-username">@${escapeHtml(x.member_username || '')}</span>${x.motif?`<span class="conv-motif">🎯 ${escapeHtml(x.motif)}</span>`:''}${x.mots?`<span class="conv-msg" style="font-style:italic;">"${escapeHtml(x.mots)}"</span>`:''}</div><button class="conv-action" data-claim-id="${x.id}">Prendre</button></div>`;
   }).join('');
   c.querySelectorAll('[data-claim-id]').forEach(btn => btn.addEventListener('click', async e => { e.stopPropagation(); await claimConversation(btn.dataset.claimId); }));
 }
 async function claimConversation(convId) {
   if (!currentUser) return;
   try {
-    const ref = doc(db, 'conversations', convId);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    const data = snap.data();
-    if (data.status !== 'waiting' || data.claimedBy) { notify('Déjà prise.', 'warning'); return; }
-    await updateDoc(ref, { status: 'claimed', claimedBy: currentUser.uid, claimedByName: currentUserData?.displayName || 'Écoutant', claimedAt: serverTimestamp() });
-    await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a pris en charge une conversation`);
+    const { data } = await supabase.from('conversations').select('status, claimed_by').eq('id', convId).single();
+    if (!data || data.status !== 'waiting' || data.claimed_by) { notify('Déjà prise.', 'warning'); return; }
+    const { error } = await supabase.from('conversations').update({
+      status: 'claimed',
+      claimed_by: currentUser.id,
+      claimed_by_name: currentUserData?.display_name || 'Écoutant',
+      claimed_at: new Date().toISOString()
+    }).eq('id', convId).eq('status', 'waiting');
+    if (error) throw error;
+    await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a pris en charge une conversation`);
     openEcoChat(convId);
   } catch (e) { notify('Impossible de prendre.', 'error'); }
 }
 function startMesConvsListener() {
   if (unsubEcoMes) unsubEcoMes();
-  const q = query(collection(db, 'conversations'), where('claimedBy', '==', currentUser.uid), where('status', '==', 'claimed'));
-  unsubEcoMes = onSnapshot(q, snap => { ecoMesCache = []; snap.forEach(d => ecoMesCache.push({ id: d.id, ...d.data() })); renderMesConvs(); });
+  const refresh = async () => {
+    if (!currentUser) return;
+    const { data } = await supabase.from('conversations').select('*').eq('claimed_by', currentUser.id).eq('status', 'claimed');
+    const list = data || [];
+    const notesMap = await fetchEcoNotesMap(list.map(x => x.id));
+    ecoMesCache = list.map(x => ({ ...x, ...(notesMap[x.id] || {}) }));
+    renderMesConvs();
+  };
+  refresh();
+  const ch = supabase.channel(`eco-mes-${currentUser?.id}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refresh)
+    .subscribe();
+  unsubEcoMes = () => supabase.removeChannel(ch);
 }
 function renderMesConvs() {
   const c = $('convs-mes'); if (!c) return;
-  let convs = [...ecoMesCache].sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return (b.lastMessageAt?.toMillis?.() || 0) - (a.lastMessageAt?.toMillis?.() || 0); });
+  let convs = [...ecoMesCache].sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return toMs(b.last_message_at) - toMs(a.last_message_at); });
   if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation.</p>'; return; }
   c.innerHTML = convs.map(x => {
     const mk = x.marked ? '<span class="conv-marked">⭐</span>' : '';
     const pn = x.pinned ? '📌 ' : '';
     const ur = isUnread(x) ? '<span class="conv-pastille"></span>' : '';
-    return `<div class="conv-card ${x.pinned?'conv-pinned':''}" data-open-conv="${x.id}"><div class="conv-info"><span class="conv-name">${pn}${mk} ${escapeHtml(x.memberName || 'Membre')} <small style="opacity:0.5;">@${escapeHtml(x.memberUsername || '')}</small></span><span class="conv-msg">${escapeHtml(x.lastMessage || 'Nouvelle conversation')}</span></div>${ur}<button class="conv-menu">⋯</button></div>`;
+    return `<div class="conv-card ${x.pinned?'conv-pinned':''}" data-open-conv="${x.id}"><div class="conv-info"><span class="conv-name">${pn}${mk} ${escapeHtml(x.member_name || 'Membre')} <small style="opacity:0.5;">@${escapeHtml(x.member_username || '')}</small></span><span class="conv-msg">${escapeHtml(x.last_message || 'Nouvelle conversation')}</span></div>${ur}<button class="conv-menu">⋯</button></div>`;
   }).join('');
   c.querySelectorAll('[data-open-conv]').forEach(el => el.addEventListener('click', () => openEcoChat(el.dataset.openConv)));
 }
 function startResoluesListener() {
   if (unsubEcoResolues) unsubEcoResolues();
-  const q = query(collection(db, 'conversations'), where('claimedBy', '==', currentUser.uid), where('status', '==', 'resolved'));
-  unsubEcoResolues = onSnapshot(q, snap => { ecoResoluesCache = []; snap.forEach(d => ecoResoluesCache.push({ id: d.id, ...d.data() })); renderResolues(); });
+  const refresh = async () => {
+    if (!currentUser) return;
+    const { data } = await supabase.from('conversations').select('*').eq('claimed_by', currentUser.id).eq('status', 'resolved');
+    ecoResoluesCache = data || [];
+    renderResolues();
+  };
+  refresh();
+  const ch = supabase.channel(`eco-resolues-${currentUser?.id}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refresh)
+    .subscribe();
+  unsubEcoResolues = () => supabase.removeChannel(ch);
 }
 function renderResolues() {
   const c = $('convs-resolues'); if (!c) return;
   if (ecoResoluesCache.length === 0) { c.innerHTML = '<p class="empty-state">Aucune résolue ✅</p>'; return; }
-  const sorted = [...ecoResoluesCache].sort((a, b) => (b.resolvedAt?.toMillis?.() || 0) - (a.resolvedAt?.toMillis?.() || 0));
-  c.innerHTML = sorted.map(x => `<div class="conv-card conv-resolved" data-open-conv="${x.id}"><div class="conv-info"><span class="conv-name">✅ ${escapeHtml(x.memberName || 'Membre')}</span><span class="conv-msg">${escapeHtml(x.lastMessage || 'Aucun message')}</span></div></div>`).join('');
+  const sorted = [...ecoResoluesCache].sort((a, b) => toMs(b.resolved_at) - toMs(a.resolved_at));
+  c.innerHTML = sorted.map(x => `<div class="conv-card conv-resolved" data-open-conv="${x.id}"><div class="conv-info"><span class="conv-name">✅ ${escapeHtml(x.member_name || 'Membre')}</span><span class="conv-msg">${escapeHtml(x.last_message || 'Aucun message')}</span></div></div>`).join('');
   c.querySelectorAll('[data-open-conv]').forEach(el => el.addEventListener('click', () => openEcoChat(el.dataset.openConv)));
 }
 async function openEcoChat(convId) {
@@ -817,12 +871,14 @@ async function openEcoChat(convId) {
 
   let convData = null;
   try {
-    const snap = await getDoc(doc(db, 'conversations', convId));
-    if (snap.exists()) {
-      convData = { id: convId, ...snap.data() };
-      const x = snap.data();
-      if (tEl) tEl.textContent = '💬 ' + (x.memberName || 'Membre');
-      if (sEl) sEl.textContent = '@' + (x.memberUsername || 'membre');
+    const [{ data: x }, { data: notes }] = await Promise.all([
+      supabase.from('conversations').select('*').eq('id', convId).single(),
+      supabase.from('conversation_internal_notes').select('*').eq('conv_id', convId).maybeSingle()
+    ]);
+    if (x) {
+      convData = { ...x, ...(notes || {}) };
+      if (tEl) tEl.textContent = '💬 ' + (x.member_name || 'Membre');
+      if (sEl) sEl.textContent = '@' + (x.member_username || 'membre');
       if (iEl) {
         iEl.innerHTML = '';
         const urg = x.urgence || 0;
@@ -832,9 +888,7 @@ async function openEcoChat(convId) {
         iEl.appendChild(b);
       }
     }
-  } catch (e) {
-    console.error('Erreur openEcoChat:', e);
-  }
+  } catch (e) { console.error('Erreur openEcoChat:', e); }
 
   renderEcoPanel(convData);
   startEcoChatListener(convId);
@@ -843,22 +897,27 @@ function startEcoChatListener(convId) {
   if (ecoChatUnsub) { ecoChatUnsub(); ecoChatUnsub = null; }
   const mEl = $('chat-eco-messages'); if (!mEl) return;
   mEl.innerHTML = '<p class="empty-state">Chargement...</p>';
-  const q = query(collection(db, 'conversations', convId, 'messages'), orderBy('createdAt', 'asc'), limit(300));
-  ecoChatUnsub = onSnapshot(q, snap => {
+
+  const refreshMsgs = async () => {
     try {
-      if (snap.empty) { mEl.innerHTML = '<p class="empty-state">Aucun message.</p>'; return; }
+      const { data } = await supabase.from('conversation_messages').select('*').eq('conversation_id', convId).order('created_at', { ascending: true }).limit(300);
+      if (!data || data.length === 0) { mEl.innerHTML = '<p class="empty-state">Aucun message.</p>'; return; }
       mEl.innerHTML = '';
-      snap.forEach(d => {
-        const msg = d.data(); const isMe = msg.senderId === currentUser.uid;
+      data.forEach(msg => {
+        const isMe = msg.sender_id === currentUser.id;
         const div = document.createElement('div'); div.className = 'chat-msg ' + (isMe ? 'me' : 'them');
-        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.createdAt)}</span>`;
+        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.created_at)}</span>`;
         mEl.appendChild(div);
       });
       mEl.scrollTop = mEl.scrollHeight;
-    } catch (e) {
-      console.error('ERREUR rendu messages eco:', e);
-    }
-  });
+    } catch (e) { console.error('ERREUR rendu messages eco:', e); }
+  };
+  refreshMsgs();
+
+  const ch = supabase.channel(`eco-chat-${convId}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_messages', filter: `conversation_id=eq.${convId}` }, refreshMsgs)
+    .subscribe();
+  ecoChatUnsub = () => supabase.removeChannel(ch);
 }
 async function sendEcoMessage(e) {
   e.preventDefault();
@@ -866,24 +925,30 @@ async function sendEcoMessage(e) {
   if (!text || !currentUser || !ecoConvId) return;
   input.value = '';
   try {
-    await addDoc(collection(db, 'conversations', ecoConvId, 'messages'), { text, senderId: currentUser.uid, senderName: currentUserData?.displayName || 'Écoutant', senderRole: 'ecoutant', createdAt: serverTimestamp() });
-    await updateDoc(doc(db, 'conversations', ecoConvId), { lastMessage: text.substring(0, 60), lastMessageAt: serverTimestamp(), lastMessageFrom: currentUser.uid });
+    const { error } = await supabase.from('conversation_messages').insert({
+      conversation_id: ecoConvId, text, sender_id: currentUser.id,
+      sender_name: currentUserData?.display_name || 'Écoutant', sender_role: 'ecoutant'
+    });
+    if (error) throw error;
+    await supabase.from('conversations').update({
+      last_message: text.substring(0, 60),
+      last_message_at: new Date().toISOString(),
+      last_message_from: currentUser.id
+    }).eq('id', ecoConvId);
   } catch (err) {
     console.error('Erreur sendEcoMessage:', err);
     notify('Erreur : ' + err.message, 'error');
   }
 }
 function isUnread(c) {
-  if (!c.lastMessageFrom) return false;
-  if (c.lastMessageFrom === currentUser.uid) return false;
-  if (!c.lastReadAt) return true;
-  const lr = c.lastReadAt.toMillis ? c.lastReadAt.toMillis() : 0;
-  const lm = c.lastMessageAt?.toMillis?.() || 0;
-  return lm > lr;
+  if (!c.last_message_from) return false;
+  if (c.last_message_from === currentUser.id) return false;
+  if (!c.last_read_at) return true;
+  return toMs(c.last_message_at) > toMs(c.last_read_at);
 }
 async function markConvAsRead(convId) {
   if (!currentUser) return;
-  try { await updateDoc(doc(db, 'conversations', convId), { lastReadAt: serverTimestamp() }); } catch (e) {}
+  try { await supabase.from('conversations').update({ last_read_at: new Date().toISOString() }).eq('id', convId); } catch (e) {}
 }
 document.addEventListener('click', e => {
   const btn = e.target.closest('.conv-menu'); if (!btn) return;
@@ -899,7 +964,7 @@ function openConvMenu(convId, anchorEl) {
   const isRes = conv.status === 'resolved';
   const m = document.createElement('div'); m.className = 'conv-menu-popup';
   m.innerHTML = `
-    <button class="conv-menu-item" data-action="urgence"><span class="menu-icon">🎯</span> Urgence perso ${conv.urgenceEco ? '· ' + conv.urgenceEco + '/5' : ''}</button>
+    <button class="conv-menu-item" data-action="urgence"><span class="menu-icon">🎯</span> Urgence perso ${conv.urgence_eco ? '· ' + conv.urgence_eco + '/5' : ''}</button>
     <button class="conv-menu-item" data-action="important"><span class="menu-icon">${conv.marked ? '⭐' : '☆'}</span> ${conv.marked ? 'Retirer' : 'Marquer important'}</button>
     <button class="conv-menu-item" data-action="pin"><span class="menu-icon">📌</span> ${conv.pinned ? 'Désépingler' : 'Épingler'}</button>
     <button class="conv-menu-item" data-action="notes"><span class="menu-icon">📝</span> Notes internes</button>
@@ -917,36 +982,37 @@ function openConvMenu(convId, anchorEl) {
   m.querySelectorAll('[data-action]').forEach(btn => btn.addEventListener('click', async () => { const a = btn.dataset.action; m.remove(); await handleConvAction(conv, a); }));
 }
 async function handleConvAction(conv, action) {
-  const ref = doc(db, 'conversations', conv.id);
   switch (action) {
     case 'urgence': return openUrgenceEcoModal(conv);
-    case 'important': return await updateDoc(ref, { marked: !conv.marked });
-    case 'pin': return await updateDoc(ref, { pinned: !conv.pinned });
+    case 'important': return await supabase.from('conversations').update({ marked: !conv.marked }).eq('id', conv.id);
+    case 'pin': return await supabase.from('conversations').update({ pinned: !conv.pinned }).eq('id', conv.id);
     case 'notes': return openNotesModal(conv);
     case 'resoudre':
-      await updateDoc(ref, { status: 'resolved', resolvedAt: serverTimestamp() });
-      await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a marqué une conversation comme résolue`);
+      await supabase.from('conversations').update({ status: 'resolved', resolved_at: new Date().toISOString() }).eq('id', conv.id);
+      await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a marqué une conversation comme résolue`);
       if (ecoConvId === conv.id) { if (ecoChatUnsub) { ecoChatUnsub(); ecoChatUnsub = null; } openPage('app-ecoutant', 'conversations'); }
       return;
-    case 'unresolve': return await updateDoc(ref, { status: 'claimed', resolvedAt: null });
+    case 'unresolve': return await supabase.from('conversations').update({ status: 'claimed', resolved_at: null }).eq('id', conv.id);
     case 'signaler': return openSignalerModal(conv);
   }
 }
 function openUrgenceEcoModal(conv) {
-  const cur = conv.urgenceEco || 0;
+  const cur = conv.urgence_eco || 0;
   const ov = openModal(`<div class="modal" style="max-width:400px;"><div class="modal-header"><div class="modal-title">🎯 Urgence perso</div><button class="modal-close">×</button></div><div class="modal-body"><p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">Note personnelle</p><div class="conv-opt-grid">${[1,2,3,4,5].map(n => `<button class="conv-opt-btn ${n===cur?'active':''}" data-urg="${n}">${n}</button>`).join('')}</div><button class="btn btn-ghost btn-full" data-urg="0">Effacer</button></div></div>`);
   ov.querySelectorAll('[data-urg]').forEach(b => b.addEventListener('click', async () => {
     const v = parseInt(b.dataset.urg, 10);
-    await updateDoc(doc(db, 'conversations', conv.id), { urgenceEco: v > 0 ? v : null });
+    await supabase.from('conversation_internal_notes').upsert({ conv_id: conv.id, urgence_eco: v > 0 ? v : null, updated_at: new Date().toISOString() }, { onConflict: 'conv_id' });
+    conv.urgence_eco = v > 0 ? v : null;
     ov.remove();
   }));
 }
 function openNotesModal(conv) {
-  const cur = conv.notesInternes || '';
+  const cur = conv.notes_internes || '';
   const ov = openModal(`<div class="modal" style="max-width:500px;"><div class="modal-header"><div class="modal-title">📝 Notes internes</div><button class="modal-close">×</button></div><div class="modal-body"><p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Visible seulement par toi.</p><textarea id="ntx" style="min-height:180px;">${escapeHtml(cur)}</textarea></div><div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="nsv">💾 Enregistrer</button></div></div>`);
   ov.querySelector('#nsv').addEventListener('click', async () => {
     const t = ov.querySelector('#ntx').value.trim();
-    await updateDoc(doc(db, 'conversations', conv.id), { notesInternes: t || null });
+    await supabase.from('conversation_internal_notes').upsert({ conv_id: conv.id, notes_internes: t || null, updated_at: new Date().toISOString() }, { onConflict: 'conv_id' });
+    conv.notes_internes = t || null;
     ov.remove(); notify('Notes enregistrées ✅', 'success');
   });
 }
@@ -956,8 +1022,13 @@ function openSignalerModal(conv) {
     const r = ov.querySelector('#sgr').value.trim();
     if (!r) { notify('Indique une raison.', 'warning'); return; }
     try {
-      await addDoc(collection(db, 'signalements'), { convId: conv.id, memberId: conv.memberId, memberName: conv.memberName, ecoutantId: currentUser.uid, ecoutantName: currentUserData?.displayName || 'Écoutant', raison: r, status: 'pending', createdAt: serverTimestamp() });
-      await logAction('signalement', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a signalé une conversation`);
+      const { error } = await supabase.from('signalements').insert({
+        conv_id: conv.id, member_id: conv.member_id, member_name: conv.member_name,
+        ecoutant_id: currentUser.id, ecoutant_name: currentUserData?.display_name || 'Écoutant',
+        raison: r, status: 'pending'
+      });
+      if (error) throw error;
+      await logAction('signalement', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a signalé une conversation`);
       ov.remove(); notify('Signalement envoyé ✅', 'success');
     } catch (e) { notify('Erreur.', 'error'); }
   });
@@ -970,10 +1041,10 @@ setInterval(() => {
   const btn = $('btn-see-mood-eco'); if (!btn) return;
   if (!ecoConvId) { btn.style.display = 'none'; return; }
   const conv = [...ecoMesCache, ...ecoAttenteCache, ...ecoResoluesCache].find(c => c.id === ecoConvId);
-  if (conv && conv.memberId) {
+  if (conv && conv.member_id) {
     btn.style.display = 'inline-flex';
-    btn.dataset.memberId = conv.memberId;
-    btn.dataset.memberName = conv.memberName || 'Membre';
+    btn.dataset.memberId = conv.member_id;
+    btn.dataset.memberName = conv.member_name || 'Membre';
   }
 }, 800);
 setTimeout(() => {
@@ -989,11 +1060,12 @@ setTimeout(() => {
 function openMoodViewerFor(memberId, memberName) {
   let vM = new Date(), vMode = 'line', vPeriod = 30;
   const ov = openModal(`<div class="modal" style="max-width:900px;"><div class="modal-header"><div><div class="modal-title">📊 Mood de ${escapeHtml(memberName)}</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Suivi personnel</div></div><button class="modal-close">×</button></div><div class="modal-body" id="mv-body"><p class="empty-state">Chargement…</p></div></div>`);
-  const loadM = async m => { try { const s = await getDoc(doc(db, 'users', memberId, 'moods', getMonthKey(m))); return s.exists() ? (s.data().cells || {}) : {}; } catch (e) { return {}; } };
+  const loadM = async m => { try { const { data } = await supabase.from('moods').select('cells').eq('user_id', memberId).eq('month_key', getMonthKey(m)).maybeSingle(); return data?.cells || {}; } catch (e) { return {}; } };
   const loadR = async days => {
     const today = new Date(), all = {}, set = new Set();
     for (let i = 0; i < days; i++) { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i); set.add(getMonthKey(d)); }
-    for (const mk of set) { try { const s = await getDoc(doc(db, 'users', memberId, 'moods', mk)); if (s.exists()) all[mk] = s.data().cells || {}; } catch (e) {} }
+    const { data } = await supabase.from('moods').select('month_key, cells').eq('user_id', memberId).in('month_key', Array.from(set));
+    (data || []).forEach(r => { all[r.month_key] = r.cells || {}; });
     return all;
   };
   const bTable = cells => {
@@ -1038,19 +1110,22 @@ function openMoodViewerFor(memberId, memberName) {
 function startEcoNewsListener(containerId) {
   const c = $(containerId); if (!c) return;
   if (containerId === 'news-eco-dynamic' && unsubEcoNews) unsubEcoNews();
-  const q = query(collection(db, 'news'), limit(50));
-  const unsub = onSnapshot(q, snap => {
-    const news = []; snap.forEach(d => news.push({ id: d.id, ...d.data() }));
-    news.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const refresh = async () => {
+    const { data } = await supabase.from('news').select('*').order('created_at', { ascending: false }).limit(50);
+    const news = data || [];
     if (news.length === 0) { c.innerHTML = ''; return; }
     c.innerHTML = '';
     news.forEach(n => {
       const a = document.createElement('article'); a.className = 'card';
-      a.innerHTML = `<span class="card-badge">${escapeHtml(n.type || '📰')}</span><h3>${escapeHtml(n.title || 'Sans titre')}</h3><p>${escapeHtml(n.content || '')}</p><span class="card-meta">Par ${escapeHtml(n.authorName || 'Admin')} • ${formatDate(n.createdAt)}</span>`;
+      a.innerHTML = `<span class="card-badge">${escapeHtml(n.type || '📰')}</span><h3>${escapeHtml(n.title || 'Sans titre')}</h3><p>${escapeHtml(n.content || '')}</p><span class="card-meta">Par ${escapeHtml(n.author_name || 'Admin')} • ${formatDate(n.created_at)}</span>`;
       c.appendChild(a);
     });
-  });
-  if (containerId === 'news-eco-dynamic') unsubEcoNews = unsub;
+  };
+  refresh();
+  const ch = supabase.channel(`news-${containerId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'news' }, refresh)
+    .subscribe();
+  if (containerId === 'news-eco-dynamic') unsubEcoNews = () => supabase.removeChannel(ch);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1062,15 +1137,9 @@ async function openFil(filId, contexte) {
   const appName = contexte === 'admin' ? 'app-admin' : contexte === 'eco' ? 'app-ecoutant' : 'app-membre';
   openPage(appName, pageName);
   try {
-    let snap = await getDoc(doc(db, 'fils', filId));
-    if (!snap.exists() && filId === 'general') {
-      try {
-        await setDoc(doc(db, 'fils', 'general'), { title: 'Fil général Iphax', description: 'Témoignages, mots gentils, conseils…', theme: 'Général', color: '#00E5FF', type: 'general', isSystem: true, footer: 'Ici, quelqu\'un t\'écoute 💙', authorName: 'Équipe Iphax', authorId: 'system', members: [], createdAt: serverTimestamp() });
-        snap = await getDoc(doc(db, 'fils', filId));
-      } catch (e) {}
-    }
-    if (!snap.exists()) { notify('Ce fil n\'existe pas encore.', 'info'); currentFilData = { title:'Fil', theme:'' }; }
-    else currentFilData = snap.data();
+    const { data } = await supabase.from('fils').select('*').eq('id', filId).maybeSingle();
+    if (!data) { notify('Ce fil n\'existe pas encore.', 'info'); currentFilData = { title:'Fil', theme:'' }; }
+    else currentFilData = data;
 
     const tId = pageName === 'fil-detail' ? 'fil-detail-title' : pageName === 'fil-detail-eco' ? 'fil-detail-eco-title' : 'fil-detail-admin-title';
     const sId = pageName === 'fil-detail' ? 'fil-detail-subtitle' : pageName === 'fil-detail-eco' ? 'fil-detail-eco-subtitle' : 'fil-detail-admin-subtitle';
@@ -1105,24 +1174,30 @@ function startFilPostsListener(filId, containerId) {
   if (unsubFilPosts) { unsubFilPosts(); unsubFilPosts = null; }
   const c = $(containerId); if (!c) return;
   c.innerHTML = '<p class="empty-state">Chargement…</p>';
-  const q = query(collection(db, 'fils', filId, 'posts'), orderBy('createdAt', 'asc'), limit(200));
-  unsubFilPosts = onSnapshot(q, snap => {
-    if (snap.empty) { c.innerHTML = '<p class="empty-state">Aucun message pour l\'instant.</p>'; return; }
+  const refresh = async () => {
+    const { data, error } = await supabase.from('fil_posts').select('*').eq('fil_id', filId).order('created_at', { ascending: true }).limit(200);
+    if (error) { c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger.</p>'; return; }
+    if (!data || data.length === 0) { c.innerHTML = '<p class="empty-state">Aucun message pour l\'instant.</p>'; return; }
     c.innerHTML = '';
-    snap.forEach(d => c.appendChild(buildFilPostEl({ id: d.id, ...d.data() }, filId)));
+    data.forEach(p => c.appendChild(buildFilPostEl(p, filId)));
     c.scrollTop = c.scrollHeight;
-  }, err => { c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger.</p>'; });
+  };
+  refresh();
+  const ch = supabase.channel(`fil-posts-${filId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'fil_posts', filter: `fil_id=eq.${filId}` }, refresh)
+    .subscribe();
+  unsubFilPosts = () => supabase.removeChannel(ch);
 }
 function buildFilPostEl(post, filId) {
-  const isOwner = post.authorId === currentUser?.uid;
+  const isOwner = post.author_id === currentUser?.id;
   const canDel = isOwner || aAccesAdmin(currentUserData?.role);
   const color = post.color || currentFilData?.color || '#00E5FF';
-  const date = toDate(post.createdAt) || new Date();
+  const date = toDate(post.created_at) || new Date();
   const ds = date.toLocaleDateString('fr-FR', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
   const reacts = REACTIONS_EMOJIS.map(e => {
     const users = (post.reactions && post.reactions[e]) || {};
     const cnt = Object.keys(users).length;
-    const act = !!users[currentUser?.uid];
+    const act = !!users[currentUser?.id];
     return `<button class="fil-react-btn ${act?'active':''}" data-emoji="${e}" type="button">${e}<span class="fil-react-count">${cnt>0?cnt:''}</span></button>`;
   }).join('');
   const el = document.createElement('div');
@@ -1130,7 +1205,7 @@ function buildFilPostEl(post, filId) {
   el.innerHTML = `
     <div class="fil-post-bar" style="background:${color};"></div>
     <div class="fil-post-content">
-      <div class="fil-post-header"><span class="fil-post-author">${escapeHtml(post.authorName || 'Anonyme')}</span><span>${ds}</span></div>
+      <div class="fil-post-header"><span class="fil-post-author">${escapeHtml(post.author_name || 'Anonyme')}</span><span>${ds}</span></div>
       ${post.title ? `<div class="fil-post-title">${escapeHtml(post.title)}</div>` : ''}
       <div class="fil-post-message">${escapeHtml(post.message || '')}</div>
       ${post.footer ? `<div class="fil-post-footer">${escapeHtml(post.footer)}</div>` : ''}
@@ -1144,7 +1219,7 @@ function buildFilPostEl(post, filId) {
   const del = el.querySelector('.fil-delete-btn');
   if (del) del.addEventListener('click', async () => {
     if (!confirm('Supprimer ce message ?')) return;
-    try { await deleteDoc(doc(db, 'fils', filId, 'posts', post.id)); } catch (e) { notify('Erreur', 'error'); }
+    try { await supabase.from('fil_posts').delete().eq('id', post.id); } catch (e) { notify('Erreur', 'error'); }
   });
   return el;
 }
@@ -1164,25 +1239,16 @@ function openReactionPalette(filId, postId, anchor) {
 }
 async function toggleFilReaction(filId, postId, emoji) {
   if (!currentUser) return;
-  try {
-    const ref = doc(db, 'fils', filId, 'posts', postId);
-    const snap = await getDoc(ref); if (!snap.exists()) return;
-    const reactions = snap.data().reactions || {};
-    const users = reactions[emoji] || {};
-    if (users[currentUser.uid]) delete users[currentUser.uid];
-    else users[currentUser.uid] = true;
-    reactions[emoji] = users;
-    await updateDoc(ref, { reactions });
-  } catch (e) {}
+  try { await supabase.rpc('toggle_fil_reaction', { p_post_id: postId, p_emoji: emoji }); } catch (e) {}
 }
 function openDemandePostModal(filId) {
-  let anonyme = false;
+  let anonyme = true;
   const ov = openModal(`
     <div class="modal" style="max-width:520px;">
       <div class="modal-header"><div><div class="modal-title">✍️ Envoyer une demande</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Ton message sera validé avant publication.</div></div><button class="modal-close">×</button></div>
       <div class="modal-body">
         <div class="field"><label>Publier en tant que</label><div class="journal-privacy-choice">
-          <button type="button" class="journal-privacy-option" data-anon="false"><span class="privacy-icon">👤</span><span class="privacy-label">${escapeHtml(currentUserData?.displayName || 'Moi')}</span></button>
+          <button type="button" class="journal-privacy-option" data-anon="false"><span class="privacy-icon">👤</span><span class="privacy-label">${escapeHtml(currentUserData?.display_name || 'Moi')}</span></button>
           <button type="button" class="journal-privacy-option active" data-anon="true"><span class="privacy-icon">🎭</span><span class="privacy-label">Anonyme</span></button>
         </div></div>
         <div class="field" style="margin-top:14px;"><label>Titre (facultatif)</label><input type="text" id="dpT" maxlength="80"></div>
@@ -1202,8 +1268,13 @@ function openDemandePostModal(filId) {
     if (!message) { err.textContent = '⚠️ Écris ton message.'; err.style.color = 'var(--error)'; return; }
     btn.disabled = true; btn.textContent = '⏳ Envoi...';
     try {
-      if (!currentUser || !currentUser.uid) throw new Error('Non connecté');
-      await addDoc(collection(db, 'demandes-fil'), { filId: filId || 'general', authorId: currentUser.uid, authorName: currentUserData?.displayName || 'Utilisateur', anonyme, title: title || '', message, status: 'pending', createdAt: serverTimestamp() });
+      if (!currentUser || !currentUser.id) throw new Error('Non connecté');
+      const { error } = await supabase.from('demandes_fil').insert({
+        fil_id: filId || 'general', author_id: currentUser.id,
+        author_name: currentUserData?.display_name || 'Utilisateur',
+        anonyme, title: title || '', message, status: 'pending'
+      });
+      if (error) throw error;
       btn.textContent = '✅ Envoyée !';
       err.textContent = '✅ Ta demande a été envoyée ! Un admin va la valider.';
       err.style.color = 'var(--success)';
@@ -1223,18 +1294,23 @@ function refreshDemandesEnAttente(filId, containerId) {
   if (!container) container = $('fil-posts') || $('fil-eco-posts') || $('fil-admin-posts');
   if (!container) return;
   const old = $('demandes-perso-block'); if (old) old.remove();
-  const q = query(collection(db, 'demandes-fil'), where('authorId', '==', currentUser.uid));
-  unsubDemandesPerso = onSnapshot(q, snap => {
-    const demandes = [];
-    snap.forEach(d => { const data = d.data(); if (data.filId === (filId || 'general') && data.status === 'pending') demandes.push({ id: d.id, ...data }); });
+
+  const refresh = async () => {
+    const { data } = await supabase.from('demandes_fil').select('*').eq('author_id', currentUser.id).eq('fil_id', filId || 'general').eq('status', 'pending');
+    const demandes = data || [];
     const ex = $('demandes-perso-block'); if (ex) ex.remove();
     if (demandes.length === 0) return;
     const b = document.createElement('div');
     b.id = 'demandes-perso-block';
     b.style.cssText = 'margin-bottom:16px;padding:12px;background:rgba(255,179,71,0.08);border:1.5px dashed rgba(255,179,71,0.5);border-radius:12px;';
-    b.innerHTML = `<div style="font-size:12px;font-weight:700;color:var(--warning);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">⏳ Tes demandes en attente</div>${demandes.map(dm => `<div style="padding:10px 12px;background:rgba(10,26,61,0.5);border-radius:8px;margin-bottom:6px;">${dm.title ? `<div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">${escapeHtml(dm.title)}</div>` : ''}<div style="font-size:13px;color:var(--text-secondary);white-space:pre-wrap;">${escapeHtml(dm.message)}</div><div style="font-size:11px;color:var(--text-muted);margin-top:6px;font-style:italic;">Envoyée ${formatDate(dm.createdAt)}</div></div>`).join('')}`;
+    b.innerHTML = `<div style="font-size:12px;font-weight:700;color:var(--warning);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">⏳ Tes demandes en attente</div>${demandes.map(dm => `<div style="padding:10px 12px;background:rgba(10,26,61,0.5);border-radius:8px;margin-bottom:6px;">${dm.title ? `<div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">${escapeHtml(dm.title)}</div>` : ''}<div style="font-size:13px;color:var(--text-secondary);white-space:pre-wrap;">${escapeHtml(dm.message)}</div><div style="font-size:11px;color:var(--text-muted);margin-top:6px;font-style:italic;">Envoyée ${formatDate(dm.created_at)}</div></div>`).join('')}`;
     container.insertBefore(b, container.firstChild);
-  });
+  };
+  refresh();
+  const ch = supabase.channel(`demandes-perso-${currentUser.id}-${filId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'demandes_fil', filter: `author_id=eq.${currentUser.id}` }, refresh)
+    .subscribe();
+  unsubDemandesPerso = () => supabase.removeChannel(ch);
 }
 function openAdminEmbedForm(filId) {
   let selectedColor = currentFilData?.color || '#00E5FF';
@@ -1258,7 +1334,11 @@ function openAdminEmbedForm(filId) {
     const title = ov.querySelector('#efT').value.trim(), message = ov.querySelector('#efM').value.trim(), footer = ov.querySelector('#efF').value.trim();
     if (!message) { notify('Écris un message.', 'warning'); return; }
     try {
-      await addDoc(collection(db, 'fils', filId, 'posts'), { authorId: currentUser.uid, authorName: currentUserData?.displayName || 'Admin', title: title || '', message, footer: footer || '', color: selectedColor, reactions: {}, isEmbed: true, createdAt: serverTimestamp() });
+      const { error } = await supabase.from('fil_posts').insert({
+        fil_id: filId, author_id: currentUser.id, author_name: currentUserData?.display_name || 'Admin',
+        title: title || '', message, footer: footer || '', color: selectedColor, reactions: {}, is_embed: true
+      });
+      if (error) throw error;
       ov.remove();
     } catch (e) { notify('Erreur : ' + e.message, 'error'); }
   });
@@ -1271,15 +1351,15 @@ function openAddMemberModal(filId) {
     if (!p) { h.textContent = '⚠️ Entre un pseudo.'; h.style.color = 'var(--error)'; return; }
     h.textContent = '🔍...'; h.style.color = 'var(--text-muted)';
     try {
-      const snap = await getDocs(query(collection(db, 'users'), where('username', '==', p)));
-      if (snap.empty) { h.textContent = '❌ Aucun utilisateur.'; h.style.color = 'var(--error)'; return; }
-      const uid = snap.docs[0].id, data = snap.docs[0].data();
-      if (uid === currentUser.uid) { h.textContent = '⚠️ C\'est toi.'; h.style.color = 'var(--error)'; return; }
-      const ref = doc(db, 'fils', filId); const fs = await getDoc(ref);
-      const mem = fs.data().members || [];
-      if (mem.includes(uid)) { h.textContent = '⚠️ Déjà membre.'; h.style.color = 'var(--error)'; return; }
-      mem.push(uid); await updateDoc(ref, { members: mem });
-      ov.remove(); notify(`@${data.username} ajouté ✅`, 'success');
+      const { data: userFound } = await supabase.from('users_public').select('id, username').ilike('username', p).maybeSingle();
+      if (!userFound) { h.textContent = '❌ Aucun utilisateur.'; h.style.color = 'var(--error)'; return; }
+      if (userFound.id === currentUser.id) { h.textContent = '⚠️ C\'est toi.'; h.style.color = 'var(--error)'; return; }
+      const { data: filData } = await supabase.from('fils').select('members').eq('id', filId).single();
+      const mem = filData?.members || [];
+      if (mem.includes(userFound.id)) { h.textContent = '⚠️ Déjà membre.'; h.style.color = 'var(--error)'; return; }
+      mem.push(userFound.id);
+      await supabase.from('fils').update({ members: mem }).eq('id', filId);
+      ov.remove(); notify(`@${userFound.username} ajouté ✅`, 'success');
     } catch (e) { h.textContent = '❌ ' + e.message; h.style.color = 'var(--error)'; }
   });
 }
@@ -1295,7 +1375,12 @@ function openCreateFilTheraModal() {
     const title = ov.querySelector('#ftT').value.trim(), theme = ov.querySelector('#ftTh').value.trim(), desc = ov.querySelector('#ftD').value.trim(), footer = ov.querySelector('#ftF').value.trim();
     if (!title) { notify('Titre obligatoire', 'warning'); return; }
     try {
-      await addDoc(collection(db, 'fils'), { title, theme: theme || 'Thérapie', description: desc, footer, color: selCol, type: 'thera', authorName: currentUserData?.displayName || 'Admin', authorId: currentUser.uid, members: [], isSystem: false, createdAt: serverTimestamp() });
+      const id = crypto.randomUUID ? crypto.randomUUID() : ('thera-' + Date.now());
+      const { error } = await supabase.from('fils').insert({
+        id, title, theme: theme || 'Thérapie', description: desc, footer, color: selCol,
+        type: 'thera', author_name: currentUserData?.display_name || 'Admin', author_id: currentUser.id, members: [], is_system: false
+      });
+      if (error) throw error;
       ov.remove(); notify('Fil créé ✅', 'success');
     } catch (e) { notify('Erreur : ' + e.message, 'error'); }
   });
@@ -1303,27 +1388,37 @@ function openCreateFilTheraModal() {
 function loadFilsTheraMembre() {
   const c = $('fils-thera-membre-list'); if (!c) return;
   if (unsubFilsList) unsubFilsList();
-  const q = query(collection(db, 'fils'), where('type', '==', 'thera'));
-  unsubFilsList = onSnapshot(q, snap => {
-    const fils = []; snap.forEach(d => { const data = d.data(); if ((data.members || []).includes(currentUser.uid)) fils.push({ id: d.id, ...data }); });
+  const refresh = async () => {
+    if (!currentUser) return;
+    const { data } = await supabase.from('fils').select('*').eq('type', 'thera');
+    const fils = (data || []).filter(f => (f.members || []).includes(currentUser.id));
     if (fils.length === 0) { c.innerHTML = '<p class="empty-state">Aucun fil thérapeutique rejoint.</p>'; return; }
     c.innerHTML = fils.map(f => renderFilCard(f)).join('');
     c.querySelectorAll('[data-fil-open]').forEach(el => el.addEventListener('click', () => openFil(el.dataset.filOpen, 'membre')));
-  });
+  };
+  refresh();
+  const ch = supabase.channel('fils-thera-membre')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'fils' }, refresh)
+    .subscribe();
+  unsubFilsList = () => supabase.removeChannel(ch);
 }
 function renderFilCard(f) {
-  return `<div class="fil-embed" data-fil-open="${f.id}" style="--fil-color:${f.color || '#00E5FF'};cursor:pointer;margin-bottom:12px;"><div class="fil-embed-bar"></div><div class="fil-embed-body"><h3 class="fil-embed-title">${escapeHtml(f.title || '')}</h3><div class="fil-embed-meta"><span class="fil-embed-author">@${escapeHtml(f.authorName || 'system')}</span><span class="fil-embed-theme">${escapeHtml(f.theme || '')}</span><span class="fil-embed-date">${formatDate(f.createdAt)}</span></div><p class="fil-embed-desc">${escapeHtml(f.description || '')}</p>${f.footer ? `<p class="fil-embed-footer">${escapeHtml(f.footer)}</p>` : ''}</div></div>`;
+  return `<div class="fil-embed" data-fil-open="${f.id}" style="--fil-color:${f.color || '#00E5FF'};cursor:pointer;margin-bottom:12px;"><div class="fil-embed-bar"></div><div class="fil-embed-body"><h3 class="fil-embed-title">${escapeHtml(f.title || '')}</h3><div class="fil-embed-meta"><span class="fil-embed-author">@${escapeHtml(f.author_name || 'system')}</span><span class="fil-embed-theme">${escapeHtml(f.theme || '')}</span><span class="fil-embed-date">${formatDate(f.created_at)}</span></div><p class="fil-embed-desc">${escapeHtml(f.description || '')}</p>${f.footer ? `<p class="fil-embed-footer">${escapeHtml(f.footer)}</p>` : ''}</div></div>`;
 }
 function loadFilsList(contexte) {
   const id = contexte === 'eco' ? 'fils-thera-eco-list' : 'admin-fils-thera-list';
   const c = $(id); if (!c) return;
-  const q = query(collection(db, 'fils'), where('type', '==', 'thera'));
-  onSnapshot(q, snap => {
-    const fils = []; snap.forEach(d => fils.push({ id: d.id, ...d.data() }));
+  const refresh = async () => {
+    const { data } = await supabase.from('fils').select('*').eq('type', 'thera');
+    const fils = data || [];
     if (fils.length === 0) { c.innerHTML = '<p class="empty-state">Aucun fil thérapeutique.</p>'; return; }
     c.innerHTML = fils.map(f => renderFilCard(f)).join('');
     c.querySelectorAll('[data-fil-open]').forEach(el => el.addEventListener('click', () => openFil(el.dataset.filOpen, contexte)));
-  });
+  };
+  refresh();
+  supabase.channel(`fils-list-${contexte}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'fils' }, refresh)
+    .subscribe();
 }
 function setupFilsButtons() {
   const bfg = $('btn-fil-general');
@@ -1350,10 +1445,10 @@ function applyTheme(t) {
   }
 }
 applyTheme(localStorage.getItem('iphax_theme') || 'iphax');
-function joursRestants(ts, jours) { if (!ts) return 0; const l = ts.toMillis ? ts.toMillis() : new Date(ts).getTime(); const d = (jours * 24 * 60 * 60 * 1000) - (Date.now() - l); if (d <= 0) return 0; return Math.ceil(d / (24 * 60 * 60 * 1000)); }
+function joursRestants(ts, jours) { if (!ts) return 0; const l = toMs(ts); const d = (jours * 24 * 60 * 60 * 1000) - (Date.now() - l); if (d <= 0) return 0; return Math.ceil(d / (24 * 60 * 60 * 1000)); }
 function renderProfilHeader(id, data) {
   const c = $(id); if (!c || !data) return;
-  c.innerHTML = `<div class="profil-avatar" id="${id}-av" title="Changer"><span class="profil-avatar-emoji">${data.avatar || '🌙'}</span><span class="profil-avatar-edit">✏️</span></div><div class="profil-infos"><div class="profil-name">${escapeHtml(data.displayName || 'Utilisateur')}</div><div class="profil-username">@${escapeHtml(data.username || 'inconnu')}</div>${data.bio ? `<div class="profil-bio">${escapeHtml(data.bio)}</div>` : ''}</div>`;
+  c.innerHTML = `<div class="profil-avatar" id="${id}-av" title="Changer"><span class="profil-avatar-emoji">${data.avatar || '🌙'}</span><span class="profil-avatar-edit">✏️</span></div><div class="profil-infos"><div class="profil-name">${escapeHtml(data.display_name || 'Utilisateur')}</div><div class="profil-username">@${escapeHtml(data.username || 'inconnu')}</div>${data.bio ? `<div class="profil-bio">${escapeHtml(data.bio)}</div>` : ''}</div>`;
   $(`${id}-av`)?.addEventListener('click', () => openAvatarPicker(data));
 }
 function refreshProfils() {
@@ -1378,8 +1473,8 @@ function openAvatarPicker(data) {
   const ov = openModal(`<div class="modal" style="max-width:420px;"><div class="modal-header"><div class="modal-title">🖼️ Avatar</div><button class="modal-close">×</button></div><div class="modal-body"><div class="avatar-grid">${AVATARS.map(a => `<button class="avatar-choice ${a===cur?'selected':''}" data-avatar="${a}">${a}</button>`).join('')}</div></div></div>`);
   ov.querySelectorAll('.avatar-choice').forEach(b => b.addEventListener('click', async () => {
     try {
-      await updateDoc(doc(db, 'users', currentUser.uid), { avatar: b.dataset.avatar });
-      await updateDoc(doc(db, 'users-public', currentUser.uid), { avatar: b.dataset.avatar });
+      const { error } = await supabase.from('profiles').update({ avatar: b.dataset.avatar }).eq('id', currentUser.id);
+      if (error) throw error;
       currentUserData.avatar = b.dataset.avatar;
       ov.remove();
       refreshProfils();
@@ -1387,26 +1482,26 @@ function openAvatarPicker(data) {
   }));
 }
 function openEditDisplayName() {
-  const cur = currentUserData.displayName || '';
-  const j = joursRestants(currentUserData.lastDisplayNameChange, 7);
+  const cur = currentUserData.display_name || '';
+  const j = joursRestants(currentUserData.last_display_name_change, 7);
   if (j > 0) { notify(`Attends encore ${j} jour(s).`, 'warning'); return; }
   const ov = openModal(`<div class="modal" style="max-width:480px;"><div class="modal-header"><div class="modal-title">✏️ Nom d'affichage</div><button class="modal-close">×</button></div><div class="modal-body"><div class="field"><label>1x/7j</label><input type="text" id="dn" value="${escapeHtml(cur)}" maxlength="30"></div></div><div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="dns">💾</button></div></div>`);
   ov.querySelector('#dns').addEventListener('click', async () => {
     const v = ov.querySelector('#dn').value.trim();
     if (!v) { notify('Entre un nom.', 'warning'); return; }
     try {
-      await updateDoc(doc(db, 'users', currentUser.uid), { displayName: v, lastDisplayNameChange: serverTimestamp() });
-      await updateDoc(doc(db, 'users-public', currentUser.uid), { displayName: v });
-      currentUserData.displayName = v;
-      ov.remove();
-      refreshProfils();
-      notify('Enregistré ✅', 'success');
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('profiles').update({ display_name: v, last_display_name_change: now }).eq('id', currentUser.id);
+      if (error) throw error;
+      currentUserData.display_name = v;
+      currentUserData.last_display_name_change = now;
+      ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success');
     } catch (e) { notify('Erreur', 'error'); }
   });
 }
 function openEditUsername() {
   const cur = currentUserData.username || '';
-  const j = joursRestants(currentUserData.lastUsernameChange, 30);
+  const j = joursRestants(currentUserData.last_username_change, 30);
   if (j > 0) { notify(`Attends encore ${j} jour(s).`, 'warning'); return; }
   const ov = openModal(`<div class="modal" style="max-width:480px;"><div class="modal-header"><div class="modal-title">✏️ Nom d'utilisateur</div><button class="modal-close">×</button></div><div class="modal-body"><div class="field"><label>1x/30j</label><div class="field-input"><span class="field-prefix">@</span><input type="text" id="un" value="${escapeHtml(cur)}" autocomplete="off"></div><p class="field-hint" id="unh">3-24 car.</p></div></div><div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="uns">💾</button></div></div>`);
   ov.querySelector('#uns').addEventListener('click', async () => {
@@ -1415,11 +1510,13 @@ function openEditUsername() {
     if (v.toLowerCase() === cur.toLowerCase()) { ov.remove(); return; }
     h.textContent = '🔍...'; h.style.color = 'var(--text-muted)';
     try {
-      const snap = await getDocs(query(collection(db, 'users'), where('username', '==', v)));
-      if (snap.docs.some(d => d.id !== currentUser.uid)) { h.textContent = '❌ Déjà pris.'; h.style.color = 'var(--error)'; return; }
-      await updateDoc(doc(db, 'users', currentUser.uid), { username: v, lastUsernameChange: serverTimestamp() });
-      await updateDoc(doc(db, 'users-public', currentUser.uid), { username: v });
-      currentUserData.username = v; ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success');
+      const { data: available } = await supabase.rpc('is_username_available', { p_username: v, p_exclude_uid: currentUser.id });
+      if (available === false) { h.textContent = '❌ Déjà pris.'; h.style.color = 'var(--error)'; return; }
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('profiles').update({ username: v, last_username_change: now }).eq('id', currentUser.id);
+      if (error) throw error;
+      currentUserData.username = v; currentUserData.last_username_change = now;
+      ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success');
     } catch (e) { h.textContent = '❌ Erreur.'; h.style.color = 'var(--error)'; }
   });
 }
@@ -1430,7 +1527,11 @@ function openEditBio() {
   ta.addEventListener('input', () => bc.textContent = `${ta.value.length}/150`);
   ov.querySelector('#bs').addEventListener('click', async () => {
     const v = ta.value.trim();
-    try { await updateDoc(doc(db, 'users', currentUser.uid), { bio: v || null }); currentUserData.bio = v; ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success'); } catch (e) { notify('Erreur', 'error'); }
+    try {
+      const { error } = await supabase.from('profiles').update({ bio: v || null }).eq('id', currentUser.id);
+      if (error) throw error;
+      currentUserData.bio = v; ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success');
+    } catch (e) { notify('Erreur', 'error'); }
   });
 }
 function openChangePassword() {
@@ -1444,42 +1545,30 @@ function openChangePassword() {
     if (n !== f) { e.textContent = '⚠️ Ne correspondent pas.'; return; }
     try {
       e.textContent = '🔍...'; e.style.color = 'var(--text-muted)';
-      const cred = EmailAuthProvider.credential(currentUser.email, c);
-      await reauthenticateWithCredential(currentUser, cred);
-      await updatePassword(currentUser, n);
+      const { error: authErr } = await supabase.auth.signInWithPassword({ email: currentUser.email, password: c });
+      if (authErr) { e.style.color = 'var(--error)'; e.textContent = '❌ Actuel incorrect.'; return; }
+      const { error: updErr } = await supabase.auth.updateUser({ password: n });
+      if (updErr) throw updErr;
       ov.remove(); notify('Mot de passe changé ✅', 'success');
     } catch (err) {
       e.style.color = 'var(--error)';
-      if (['auth/wrong-password','auth/invalid-credential'].includes(err.code)) e.textContent = '❌ Actuel incorrect.';
-      else e.textContent = '❌ ' + (err.message || 'Erreur');
+      e.textContent = '❌ ' + (err.message || 'Erreur');
     }
   });
 }
 function openCustomTheme() {
   openModal(`
     <div class="modal" style="max-width:460px;">
-      <div class="modal-header">
-        <div class="modal-title">🎨 Thème personnalisé</div>
-        <button class="modal-close">×</button>
-      </div>
+      <div class="modal-header"><div class="modal-title">🎨 Thème personnalisé</div><button class="modal-close">×</button></div>
       <div class="modal-body" style="text-align:center;padding:30px 20px;">
-        <svg class="wysp" viewBox="0 0 200 240" style="width:130px;height:156px;margin:0 auto;">
-          <use href="#wysp-icon"/>
-        </svg>
-        <h3 style="font-size:18px;font-weight:800;color:var(--text-primary);margin-top:18px;letter-spacing:-0.3px;">
-          Chut…
-        </h3>
-        <p style="margin-top:10px;font-size:14px;color:var(--text-secondary);line-height:1.6;">
-          Wysp prépare une nouvelle fonctionnalité de personnalisation 🔨
-        </p>
-        <p style="margin-top:14px;font-size:12.5px;color:var(--text-muted);">
-          ⏳ Bientôt disponible
-        </p>
+        <svg class="wysp" viewBox="0 0 200 240" style="width:130px;height:156px;margin:0 auto;"><use href="#wysp-icon"/></svg>
+        <h3 style="font-size:18px;font-weight:800;color:var(--text-primary);margin-top:18px;letter-spacing:-0.3px;">Chut…</h3>
+        <p style="margin-top:10px;font-size:14px;color:var(--text-secondary);line-height:1.6;">Wysp prépare une nouvelle fonctionnalité de personnalisation 🔨</p>
+        <p style="margin-top:14px;font-size:12.5px;color:var(--text-muted);">⏳ Bientôt disponible</p>
       </div>
     </div>
   `);
 }
-
 function openSettingsModal() {
   const curT = localStorage.getItem('iphax_theme') || 'iphax';
   const ov = openModal(`
@@ -1514,12 +1603,11 @@ function openSettingsModal() {
       ov.querySelectorAll('.theme-choice').forEach(x => x.classList.remove('selected'));
       b.classList.add('selected');
       try {
-        await updateDoc(doc(db, 'users', currentUser.uid), { theme: c });
+        const { error } = await supabase.from('profiles').update({ theme: c }).eq('id', currentUser.id);
+        if (error) throw error;
         currentUserData.theme = c;
         notify('Thème enregistré ✅', 'success');
-      } catch (e) {
-        notify('Erreur sauvegarde : ' + e.message, 'error');
-      }
+      } catch (e) { notify('Erreur sauvegarde : ' + e.message, 'error'); }
     });
   });
   ov.querySelector('#theme-custom')?.addEventListener('click', () => { ov.remove(); setTimeout(openCustomTheme, 150); });
@@ -1547,7 +1635,7 @@ function openSettingsModal() {
 }
 function handleLogout() {
   if (!confirm('Se déconnecter ?')) return;
-  signOut(auth).then(() => {
+  supabase.auth.signOut().then(() => {
     currentUser = null; currentUserData = null;
     [memberChatUnsub, ecoChatUnsub, unsubEcoAttente, unsubEcoMes, unsubEcoResolues, unsubAdminNews, unsubEcoNews, unsubAdminDemandes, unsubFilPosts, unsubFilsList, unsubDemandesPerso].forEach(u => { if (typeof u === 'function') u(); });
     showScreen('screen-intro');
@@ -1600,40 +1688,49 @@ function openCreateNewsModal() {
   ov.querySelector('#ns').addEventListener('click', async () => {
     const type = ov.querySelector('#nt').value, title = ov.querySelector('#nti').value.trim(), content = ov.querySelector('#nc').value.trim();
     if (!title || !content) { notify('Titre + contenu obligatoires', 'warning'); return; }
-    try { await addDoc(collection(db, 'news'), { type, title, content, authorName: currentUserData?.displayName || 'Admin', createdAt: serverTimestamp() }); ov.remove(); notify('News publiée ✅', 'success'); } catch (e) { notify('Erreur : ' + e.message, 'error'); }
+    try {
+      const { error } = await supabase.from('news').insert({
+        type, title, content, author_id: currentUser.id, author_name: currentUserData?.display_name || 'Admin'
+      });
+      if (error) throw error;
+      ov.remove(); notify('News publiée ✅', 'success');
+    } catch (e) { notify('Erreur : ' + e.message, 'error'); }
   });
 }
 function loadAdminNews() {
   const c = $('admin-news-list'); if (!c) return;
   if (unsubAdminNews) unsubAdminNews();
-  const q = query(collection(db, 'news'), limit(50));
-  unsubAdminNews = onSnapshot(q, snap => {
-    const news = []; snap.forEach(d => news.push({ id: d.id, ...d.data() }));
-    news.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const refresh = async () => {
+    const { data } = await supabase.from('news').select('*').order('created_at', { ascending: false }).limit(50);
+    const news = data || [];
     if (news.length === 0) { c.innerHTML = '<p class="empty-state">Aucune news.</p>'; return; }
     c.innerHTML = '';
     news.forEach(n => {
       const a = document.createElement('article'); a.className = 'card';
-      a.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;"><span class="card-badge">${escapeHtml(n.type || '📰')}</span><button class="nd" data-id="${n.id}" style="background:transparent;border:none;color:var(--error);cursor:pointer;font-size:16px;padding:2px 6px;">🗑️</button></div><h3>${escapeHtml(n.title || 'Sans titre')}</h3><p>${escapeHtml(n.content || '')}</p><span class="card-meta">Par ${escapeHtml(n.authorName || 'Admin')} • ${formatDate(n.createdAt)}</span>`;
+      a.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;"><span class="card-badge">${escapeHtml(n.type || '📰')}</span><button class="nd" data-id="${n.id}" style="background:transparent;border:none;color:var(--error);cursor:pointer;font-size:16px;padding:2px 6px;">🗑️</button></div><h3>${escapeHtml(n.title || 'Sans titre')}</h3><p>${escapeHtml(n.content || '')}</p><span class="card-meta">Par ${escapeHtml(n.author_name || 'Admin')} • ${formatDate(n.created_at)}</span>`;
       c.appendChild(a);
     });
     c.querySelectorAll('.nd').forEach(b => b.addEventListener('click', async () => {
       if (!confirm('Supprimer cette news ?')) return;
-      try { await deleteDoc(doc(db, 'news', b.dataset.id)); await logAction('delete', `<strong>${escapeHtml(currentUserData?.displayName || 'Admin')}</strong> a supprimé une news`); } catch (e) { notify('Erreur', 'error'); }
+      try { await supabase.from('news').delete().eq('id', b.dataset.id); await logAction('delete', `<strong>${escapeHtml(currentUserData?.display_name || 'Admin')}</strong> a supprimé une news`); } catch (e) { notify('Erreur', 'error'); }
     }));
-  });
+  };
+  refresh();
+  const ch = supabase.channel('admin-news')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'news' }, refresh)
+    .subscribe();
+  unsubAdminNews = () => supabase.removeChannel(ch);
 }
 function loadAdminDemandes() {
   const c = $('admin-demandes-list'); if (!c) return;
   if (unsubAdminDemandes) unsubAdminDemandes();
-  const q = query(collection(db, 'demandes-fil'), orderBy('createdAt', 'desc'));
-  unsubAdminDemandes = onSnapshot(q, snap => {
-    if (snap.empty) { c.innerHTML = '<p class="empty-state">Aucune demande ✨</p>'; return; }
+  const refresh = async () => {
+    const { data } = await supabase.from('demandes_fil').select('*').order('created_at', { ascending: false });
+    if (!data || data.length === 0) { c.innerHTML = '<p class="empty-state">Aucune demande ✨</p>'; return; }
     c.innerHTML = '';
-    snap.forEach(d => {
-      const data = d.data();
+    data.forEach(dm => {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<span class="card-badge">${data.anonyme ? '🎭 Anonyme' : '👤 ' + escapeHtml(data.authorName || 'Membre')}</span>${data.title ? `<h3>${escapeHtml(data.title)}</h3>` : ''}<p>${escapeHtml(data.message || data.content || '')}</p><span class="card-meta">Fil : ${escapeHtml(data.filId || 'general')}</span><div style="display:flex;gap:8px;margin-top:12px;"><button class="btn btn-primary btn-small" data-action="valider" data-id="${d.id}">✅ Publier</button><button class="btn btn-danger btn-small" data-action="refuser" data-id="${d.id}">❌ Refuser</button></div>`;
+      card.innerHTML = `<span class="card-badge">${dm.anonyme ? '🎭 Anonyme' : '👤 ' + escapeHtml(dm.author_name || 'Membre')}</span>${dm.title ? `<h3>${escapeHtml(dm.title)}</h3>` : ''}<p>${escapeHtml(dm.message || '')}</p><span class="card-meta">Fil : ${escapeHtml(dm.fil_id || 'general')}</span><div style="display:flex;gap:8px;margin-top:12px;"><button class="btn btn-primary btn-small" data-action="valider" data-id="${dm.id}">✅ Publier</button><button class="btn btn-danger btn-small" data-action="refuser" data-id="${dm.id}">❌ Refuser</button></div>`;
       c.appendChild(card);
     });
     c.querySelectorAll('[data-action]').forEach(b => b.addEventListener('click', async () => {
@@ -1641,65 +1738,69 @@ function loadAdminDemandes() {
       b.disabled = true; b.textContent = '⏳...';
       try {
         if (a === 'valider') {
-          const s = await getDoc(doc(db, 'demandes-fil', id));
-          if (s.exists()) {
-            const data = s.data();
-            await addDoc(collection(db, 'fils', data.filId || 'general', 'posts'), { authorId: data.authorId || 'anonymous', authorName: data.anonyme ? 'Anonyme' : (data.authorName || 'Membre'), title: data.title || '', message: data.message || data.content || '', reactions: {}, isEmbed: false, createdAt: serverTimestamp() });
+          const { data: dm } = await supabase.from('demandes_fil').select('*').eq('id', id).maybeSingle();
+          if (dm) {
+            await supabase.from('fil_posts').insert({
+              fil_id: dm.fil_id || 'general', author_id: dm.author_id || null,
+              author_name: dm.anonyme ? 'Anonyme' : (dm.author_name || 'Membre'),
+              title: dm.title || '', message: dm.message || '', reactions: {}, is_embed: false
+            });
           }
         }
-        await deleteDoc(doc(db, 'demandes-fil', id));
+        await supabase.from('demandes_fil').delete().eq('id', id);
         notify(a === 'valider' ? 'Publié ✅' : 'Refusé', a === 'valider' ? 'success' : 'info');
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     }));
-  });
+  };
+  refresh();
+  const ch = supabase.channel('admin-demandes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'demandes_fil' }, refresh)
+    .subscribe();
+  unsubAdminDemandes = () => supabase.removeChannel(ch);
 }
 async function loadAdminMembres(search) {
   const c = $('admin-membres-list'); if (!c) return;
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
-    const u = []; snap.forEach(d => { const data = d.data(); if (data.role === 'membre') u.push({ id: d.id, ...data }); });
-    const f = search ? u.filter(x => (x.username||'').toLowerCase().includes(search.toLowerCase()) || (x.displayName||'').toLowerCase().includes(search.toLowerCase())) : u;
+    const { data } = await supabase.from('profiles').select('*').eq('role', 'membre').limit(200);
+    const u = data || [];
+    const f = search ? u.filter(x => (x.username||'').toLowerCase().includes(search.toLowerCase()) || (x.display_name||'').toLowerCase().includes(search.toLowerCase())) : u;
     if (f.length === 0) { c.innerHTML = '<p class="empty-state">Aucun membre.</p>'; return; }
-    c.innerHTML = f.map(x => `<div class="admin-user-card" data-uid="${x.id}"><div class="admin-user-avatar">${x.avatar || '👤'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.displayName || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'membre'}</span></div>`).join('');
+    c.innerHTML = f.map(x => `<div class="admin-user-card" data-uid="${x.id}"><div class="admin-user-avatar">${x.avatar || '👤'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.display_name || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'membre'}</span></div>`).join('');
   } catch (e) { c.innerHTML = '<p class="empty-state">Impossible de charger.</p>'; }
 }
 async function loadAdminEcoutants(search) {
   const c = $('admin-ecoutants-list'); if (!c) return;
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
-    const u = []; snap.forEach(d => { const data = d.data(); if (estEcoutant(data.role)) u.push({ id: d.id, ...data }); });
-    const f = search ? u.filter(x => (x.username||'').toLowerCase().includes(search.toLowerCase()) || (x.displayName||'').toLowerCase().includes(search.toLowerCase())) : u;
+    const { data } = await supabase.from('profiles').select('*').in('role', ['ecoutant','responsable','chef_service']).limit(200);
+    const u = data || [];
+    const f = search ? u.filter(x => (x.username||'').toLowerCase().includes(search.toLowerCase()) || (x.display_name||'').toLowerCase().includes(search.toLowerCase())) : u;
     if (f.length === 0) { c.innerHTML = '<p class="empty-state">Aucun écoutant.</p>'; return; }
-    c.innerHTML = f.map(x => `<div class="admin-user-card" data-uid="${x.id}"><div class="admin-user-avatar">${x.avatar || '🧑‍⚕️'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.displayName || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'ecoutant'}</span></div>`).join('');
+    c.innerHTML = f.map(x => `<div class="admin-user-card" data-uid="${x.id}"><div class="admin-user-avatar">${x.avatar || '🧑‍⚕️'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.display_name || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'ecoutant'}</span></div>`).join('');
   } catch (e) { c.innerHTML = '<p class="empty-state">Impossible de charger.</p>'; }
 }
 async function loadAdminConvs() {
   const c = $('admin-convs-list'); if (!c) return;
   try {
-    const q = query(collection(db, 'conversations'), where('status', 'in', ['waiting','claimed']), limit(100));
-    const snap = await getDocs(q);
-    const convs = []; snap.forEach(d => convs.push({ id: d.id, ...d.data() }));
-    convs.sort((a, b) => (b.urgence || 0) - (a.urgence || 0));
+    const { data } = await supabase.from('conversations').select('*').in('status', ['waiting','claimed']).limit(100);
+    const convs = (data || []).sort((a, b) => (b.urgence || 0) - (a.urgence || 0));
     if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation active ✨</p>'; return; }
     c.innerHTML = convs.map(x => {
       const urg = x.urgence || 0;
       const stars = '🔴'.repeat(urg) + '⚪'.repeat(5 - urg);
-      const st = x.status === 'waiting' ? '⏳ En attente' : '💚 ' + (x.claimedByName || 'En cours');
-      return `<div class="conv-card ${urg >= 4 ? 'conv-urgent' : ''}"><div class="conv-info"><div class="conv-header-row"><span class="conv-name">${escapeHtml(x.memberName || 'Membre')}</span><span class="conv-urgency">${stars}</span></div><span class="conv-username">@${escapeHtml(x.memberUsername || '')} · ${st}</span>${x.motif ? `<span class="conv-motif">🎯 ${escapeHtml(x.motif)}</span>` : ''}</div></div>`;
+      const st = x.status === 'waiting' ? '⏳ En attente' : '💚 ' + (x.claimed_by_name || 'En cours');
+      return `<div class="conv-card ${urg >= 4 ? 'conv-urgent' : ''}"><div class="conv-info"><div class="conv-header-row"><span class="conv-name">${escapeHtml(x.member_name || 'Membre')}</span><span class="conv-urgency">${stars}</span></div><span class="conv-username">@${escapeHtml(x.member_username || '')} · ${st}</span>${x.motif ? `<span class="conv-motif">🎯 ${escapeHtml(x.motif)}</span>` : ''}</div></div>`;
     }).join('');
   } catch (e) { c.innerHTML = '<p class="empty-state">Impossible de charger.</p>'; }
 }
 async function loadAdminSignalements() {
   const c = $('admin-signalements-list'); if (!c) return;
   try {
-    const q = query(collection(db, 'signalements'), where('status', '==', 'pending'));
-    const snap = await getDocs(q);
-    if (snap.empty) { c.innerHTML = '<p class="empty-state">Aucun signalement ✨</p>'; return; }
+    const { data } = await supabase.from('signalements').select('*').eq('status', 'pending');
+    if (!data || data.length === 0) { c.innerHTML = '<p class="empty-state">Aucun signalement ✨</p>'; return; }
     c.innerHTML = '';
-    snap.forEach(d => {
-      const data = d.data();
+    data.forEach(sg => {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<span class="card-badge" style="background:rgba(255,107,122,0.15);color:var(--error);">🚨 Signalement</span><h3>${escapeHtml(data.memberName || 'Membre')}</h3><p><strong>Raison :</strong> ${escapeHtml(data.raison || '')}</p><span class="card-meta">Signalé par ${escapeHtml(data.ecoutantName || 'Écoutant')}</span>`;
+      card.innerHTML = `<span class="card-badge" style="background:rgba(255,107,122,0.15);color:var(--error);">🚨 Signalement</span><h3>${escapeHtml(sg.member_name || 'Membre')}</h3><p><strong>Raison :</strong> ${escapeHtml(sg.raison || '')}</p><span class="card-meta">Signalé par ${escapeHtml(sg.ecoutant_name || 'Écoutant')}</span>`;
       c.appendChild(card);
     });
   } catch (e) { c.innerHTML = '<p class="empty-state">Impossible de charger.</p>'; }
@@ -1708,13 +1809,10 @@ async function loadAdminUsersSearch(search) {
   const c = $('admin-users-results'); if (!c) return;
   if (!search || search.length < 2) { c.innerHTML = '<p class="empty-state">Tape au moins 2 lettres</p>'; return; }
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
-    const r = []; snap.forEach(d => {
-      const data = d.data();
-      if ((data.username||'').toLowerCase().includes(search.toLowerCase()) || (data.displayName||'').toLowerCase().includes(search.toLowerCase())) r.push({ id: d.id, ...data });
-    });
+    const { data } = await supabase.from('profiles').select('*').limit(200);
+    const r = (data || []).filter(u => (u.username||'').toLowerCase().includes(search.toLowerCase()) || (u.display_name||'').toLowerCase().includes(search.toLowerCase()));
     if (r.length === 0) { c.innerHTML = '<p class="empty-state">Aucun résultat</p>'; return; }
-    c.innerHTML = r.map(x => `<div class="admin-user-card" data-uid="${x.id}" data-name="${escapeHtml(x.displayName || x.username || 'User')}"><div class="admin-user-avatar">${x.avatar || '👤'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.displayName || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'membre'}</span></div>`).join('');
+    c.innerHTML = r.map(x => `<div class="admin-user-card" data-uid="${x.id}" data-name="${escapeHtml(x.display_name || x.username || 'User')}"><div class="admin-user-avatar">${x.avatar || '👤'}</div><div class="admin-user-infos"><div class="admin-user-name">${escapeHtml(x.display_name || 'Sans nom')}</div><div class="admin-user-meta">@${escapeHtml(x.username || 'inconnu')}</div></div><span class="admin-role-badge">${x.role || 'membre'}</span></div>`).join('');
     c.querySelectorAll('.admin-user-card').forEach(card => card.addEventListener('click', () => notify('Chat admin ↔ ' + card.dataset.name + ' — à venir.', 'info')));
   } catch (e) {}
 }
@@ -1723,43 +1821,31 @@ async function loadAdminUsersSearch(search) {
 // PANEL DEV — DASHBOARD
 // ═══════════════════════════════════════════════════════════════════════════
 async function loadDevStats() {
-  const c = $('dev-stats');
-  if (!c) return;
+  const c = $('dev-stats'); if (!c) return;
   c.innerHTML = '<p class="empty-state">Chargement…</p>';
-
   try {
-    const [usersSnap, convsSnap, newsSnap, sigSnap, demandesSnap] = await Promise.all([
-      getDocs(query(collection(db, 'users'), limit(500))),
-      getDocs(query(collection(db, 'conversations'), limit(500))),
-      getDocs(query(collection(db, 'news'), limit(500))),
-      getDocs(query(collection(db, 'signalements'), limit(500))),
-      getDocs(query(collection(db, 'demandes-fil'), limit(500)))
+    const [usersRes, convsRes, newsRes, sigRes, demRes] = await Promise.all([
+      supabase.from('profiles').select('role').limit(500),
+      supabase.from('conversations').select('status').limit(500),
+      supabase.from('news').select('id', { count: 'exact', head: true }),
+      supabase.from('signalements').select('status').limit(500),
+      supabase.from('demandes_fil').select('status').limit(500)
     ]);
-
-    let nbEcoutants = 0;
-    usersSnap.forEach(d => { if (estEcoutant(d.data().role)) nbEcoutants++; });
-
-    let convWaiting = 0, convResolved = 0;
-    convsSnap.forEach(d => {
-      const s = d.data().status;
-      if (s === 'waiting') convWaiting++;
-      else if (s === 'resolved') convResolved++;
-    });
-
-    let sigPending = 0;
-    sigSnap.forEach(d => { if (d.data().status === 'pending') sigPending++; });
-
-    let demPending = 0;
-    demandesSnap.forEach(d => { if (d.data().status === 'pending') demPending++; });
+    const users = usersRes.data || [], convs = convsRes.data || [], sigs = sigRes.data || [], dems = demRes.data || [];
+    const nbEcoutants = users.filter(u => estEcoutant(u.role)).length;
+    const convWaiting = convs.filter(x => x.status === 'waiting').length;
+    const convResolved = convs.filter(x => x.status === 'resolved').length;
+    const sigPending = sigs.filter(x => x.status === 'pending').length;
+    const demPending = dems.filter(x => x.status === 'pending').length;
 
     c.innerHTML = `
-      <div class="dev-stat-card"><div class="dev-stat-icon">👥</div><div class="dev-stat-value">${usersSnap.size}</div><div class="dev-stat-label">Utilisateurs</div></div>
-      <div class="dev-stat-card"><div class="dev-stat-icon">💬</div><div class="dev-stat-value">${convsSnap.size}</div><div class="dev-stat-label">Conversations</div></div>
+      <div class="dev-stat-card"><div class="dev-stat-icon">👥</div><div class="dev-stat-value">${users.length}</div><div class="dev-stat-label">Utilisateurs</div></div>
+      <div class="dev-stat-card"><div class="dev-stat-icon">💬</div><div class="dev-stat-value">${convs.length}</div><div class="dev-stat-label">Conversations</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🧑‍⚕️</div><div class="dev-stat-value">${nbEcoutants}</div><div class="dev-stat-label">Écoutants</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🔥</div><div class="dev-stat-value">${convWaiting}</div><div class="dev-stat-label">En attente</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🚨</div><div class="dev-stat-value">${sigPending}</div><div class="dev-stat-label">Signalements</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">📥</div><div class="dev-stat-value">${demPending}</div><div class="dev-stat-label">Demandes</div></div>
-      <div class="dev-stat-card"><div class="dev-stat-icon">📰</div><div class="dev-stat-value">${newsSnap.size}</div><div class="dev-stat-label">News publiées</div></div>
+      <div class="dev-stat-card"><div class="dev-stat-icon">📰</div><div class="dev-stat-value">${newsRes.count || 0}</div><div class="dev-stat-label">News publiées</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">✅</div><div class="dev-stat-value">${convResolved}</div><div class="dev-stat-label">Convs résolues</div></div>
     `;
   } catch (e) {
@@ -1772,71 +1858,36 @@ async function loadDevStats() {
 // PANEL DEV — GESTION DES RÔLES
 // ═══════════════════════════════════════════════════════════════════════════
 const DEV_ROLES_LIST = [
-  { id: 'membre',      label: '👤 Membre' },
-  { id: 'ecoutant',    label: '🧑‍⚕️ Écoutant' },
-  { id: 'responsable', label: '🎓 Responsable' },
-  { id: 'chef_service',label: '🏅 Chef de service' },
-  { id: 'moderateur',  label: '🛡️ Modérateur' },
-  { id: 'admin',       label: '🔧 Admin' },
-  { id: 'dev',         label: '💻 Dev' },
-  { id: 'fondateur',   label: '👑 Fondateur' }
+  { id: 'membre', label: '👤 Membre' }, { id: 'ecoutant', label: '🧑‍⚕️ Écoutant' },
+  { id: 'responsable', label: '🎓 Responsable' }, { id: 'chef_service', label: '🏅 Chef de service' },
+  { id: 'moderateur', label: '🛡️ Modérateur' }, { id: 'admin', label: '🔧 Admin' },
+  { id: 'dev', label: '💻 Dev' }, { id: 'fondateur', label: '👑 Fondateur' }
 ];
-
-function peutChangerRoles() {
-  const r = currentUserData?.role;
-  return r === 'fondateur' || estDev(r);
-}
+function peutChangerRoles() { const r = currentUserData?.role; return r === 'fondateur' || estDev(r); }
 
 async function loadDevUsers(search) {
-  const c = $('dev-users-list');
-  if (!c) return;
-
-  if (!peutChangerRoles()) {
-    c.innerHTML = '<p class="empty-state">🚫 Accès réservé aux Devs / Fondateurs.</p>';
-    return;
-  }
-
-  if (!search || search.length < 2) {
-    c.innerHTML = '<p class="empty-state">Tape au moins 2 lettres</p>';
-    return;
-  }
-
+  const c = $('dev-users-list'); if (!c) return;
+  if (!peutChangerRoles()) { c.innerHTML = '<p class="empty-state">🚫 Accès réservé aux Devs / Fondateurs.</p>'; return; }
+  if (!search || search.length < 2) { c.innerHTML = '<p class="empty-state">Tape au moins 2 lettres</p>'; return; }
   c.innerHTML = '<p class="empty-state">Recherche…</p>';
-
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(300)));
+    const { data } = await supabase.from('profiles').select('*').limit(300);
     const s = search.toLowerCase();
-    const found = [];
-    snap.forEach(d => {
-      const data = d.data();
-      if ((data.username || '').toLowerCase().includes(s) ||
-          (data.displayName || '').toLowerCase().includes(s)) {
-        found.push({ id: d.id, ...data });
-      }
-    });
-
-    if (found.length === 0) {
-      c.innerHTML = '<p class="empty-state">Aucun résultat</p>';
-      return;
-    }
+    const found = (data || []).filter(u => (u.username || '').toLowerCase().includes(s) || (u.display_name || '').toLowerCase().includes(s));
+    if (found.length === 0) { c.innerHTML = '<p class="empty-state">Aucun résultat</p>'; return; }
 
     c.innerHTML = found.map(u => {
-      const isMe = u.id === currentUser.uid;
-      const options = DEV_ROLES_LIST.map(r =>
-        `<option value="${r.id}" ${u.role === r.id ? 'selected' : ''}>${r.label}</option>`
-      ).join('');
-
+      const isMe = u.id === currentUser.id;
+      const options = DEV_ROLES_LIST.map(r => `<option value="${r.id}" ${u.role === r.id ? 'selected' : ''}>${r.label}</option>`).join('');
       return `
         <div class="admin-user-card">
           <div class="admin-user-avatar">${u.avatar || '👤'}</div>
           <div class="admin-user-infos">
-            <div class="admin-user-name">${escapeHtml(u.displayName || 'Sans nom')}</div>
+            <div class="admin-user-name">${escapeHtml(u.display_name || 'Sans nom')}</div>
             <div class="admin-user-meta">@${escapeHtml(u.username || 'inconnu')}</div>
           </div>
           <div class="dev-user-actions">
-            <select class="dev-role-select" data-uid="${u.id}" data-old-role="${u.role || 'membre'}" data-uname="${escapeHtml(u.displayName || u.username || 'utilisateur')}" ${isMe ? 'disabled title="Impossible de modifier ton propre rôle"' : ''}>
-              ${options}
-            </select>
+            <select class="dev-role-select" data-uid="${u.id}" data-old-role="${u.role || 'membre'}" data-uname="${escapeHtml(u.display_name || u.username || 'utilisateur')}" ${isMe ? 'disabled title="Impossible de modifier ton propre rôle"' : ''}>${options}</select>
           </div>
         </div>
       `;
@@ -1844,133 +1895,92 @@ async function loadDevUsers(search) {
 
     c.querySelectorAll('.dev-role-select').forEach(sel => {
       sel.addEventListener('change', async () => {
-        const uid = sel.dataset.uid;
-        const oldRole = sel.dataset.oldRole;
-        const newRole = sel.value;
-        const uname = sel.dataset.uname;
-
+        const uid = sel.dataset.uid, oldRole = sel.dataset.oldRole, newRole = sel.value, uname = sel.dataset.uname;
         if (newRole === oldRole) return;
-
         const ok = confirm(`Changer le rôle de ${uname} ?\n\n${LABELS_ROLES[oldRole] || oldRole} → ${LABELS_ROLES[newRole] || newRole}`);
         if (!ok) { sel.value = oldRole; return; }
-
         sel.disabled = true;
         try {
-          await updateDoc(doc(db, 'users', uid), {
-            role: newRole,
-            roleChangedAt: serverTimestamp(),
-            roleChangedBy: currentUser.uid,
-            roleChangedByName: currentUserData?.displayName || 'Dev'
-          });
-
+          const { error } = await supabase.from('profiles').update({
+            role: newRole, role_changed_at: new Date().toISOString(),
+            role_changed_by: currentUser.id, role_changed_by_name: currentUserData?.display_name || 'Dev'
+          }).eq('id', uid);
+          if (error) throw error;
           await logAction('role',
-            `<strong>${escapeHtml(currentUserData?.displayName || 'Dev')}</strong> a changé le rôle de <strong>${escapeHtml(uname)}</strong> : ${LABELS_ROLES[oldRole] || oldRole} → <strong>${LABELS_ROLES[newRole] || newRole}</strong>`,
+            `<strong>${escapeHtml(currentUserData?.display_name || 'Dev')}</strong> a changé le rôle de <strong>${escapeHtml(uname)}</strong> : ${LABELS_ROLES[oldRole] || oldRole} → <strong>${LABELS_ROLES[newRole] || newRole}</strong>`,
             { targetUid: uid, oldRole, newRole });
-
           sel.dataset.oldRole = newRole;
           notify(`Rôle mis à jour : ${LABELS_ROLES[newRole] || newRole}`, 'success');
         } catch (e) {
           sel.value = oldRole;
           notify('Erreur : ' + e.message, 'error');
-        } finally {
-          sel.disabled = false;
-        }
+        } finally { sel.disabled = false; }
       });
     });
-
-  } catch (e) {
-    c.innerHTML = '<p class="empty-state">⚠️ Erreur de recherche.</p>';
-  }
+  } catch (e) { c.innerHTML = '<p class="empty-state">⚠️ Erreur de recherche.</p>'; }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PANEL DEV — LOGS
 // ═══════════════════════════════════════════════════════════════════════════
-let unsubDevLogs = null;
-let devLogsCache = [];
-let devLogsFilter = 'all';
-
-const DEV_LOG_ICONS = {
-  role: '👥',
-  delete: '🗑️',
-  signalement: '🚨',
-  conversation: '💬',
-  cgu: '📜'
-};
+let unsubDevLogs = null, devLogsCache = [], devLogsFilter = 'all';
+const DEV_LOG_ICONS = { role: '👥', delete: '🗑️', signalement: '🚨', conversation: '💬', cgu: '📜' };
 
 async function logAction(type, text, extra = {}) {
   try {
-    await addDoc(collection(db, 'logs'), {
-      type,
-      text,
-      ...extra,
-      authorId: currentUser?.uid || 'system',
-      authorName: currentUserData?.displayName || 'Système',
-      createdAt: serverTimestamp()
+    await supabase.from('logs').insert({
+      type, text, extra,
+      author_id: currentUser?.id || null,
+      author_name: currentUserData?.display_name || 'Système'
     });
-  } catch (e) {
-    console.warn('Impossible d\'écrire le log :', e);
-  }
+  } catch (e) { console.warn('Impossible d\'écrire le log :', e); }
 }
 
 function loadDevLogs() {
-  const c = $('dev-logs-list');
-  if (!c) return;
+  const c = $('dev-logs-list'); if (!c) return;
   if (unsubDevLogs) { unsubDevLogs(); unsubDevLogs = null; }
   c.innerHTML = '<p class="empty-state">Chargement…</p>';
-  const q = query(collection(db, 'logs'), orderBy('createdAt', 'desc'), limit(200));
-  unsubDevLogs = onSnapshot(q, snap => {
-    devLogsCache = [];
-    snap.forEach(d => devLogsCache.push({ id: d.id, ...d.data() }));
+  const refresh = async () => {
+    const { data, error } = await supabase.from('logs').select('*').order('created_at', { ascending: false }).limit(200);
+    if (error) { c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger les logs.</p>'; return; }
+    devLogsCache = data || [];
     renderDevLogs();
-  }, err => {
-    c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger les logs.</p>';
-  });
+  };
+  refresh();
+  const ch = supabase.channel('dev-logs')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'logs' }, refresh)
+    .subscribe();
+  unsubDevLogs = () => supabase.removeChannel(ch);
 }
 
 function renderDevLogs() {
-  const c = $('dev-logs-list');
-  if (!c) return;
+  const c = $('dev-logs-list'); if (!c) return;
   const filtered = devLogsFilter === 'all' ? devLogsCache : devLogsCache.filter(l => l.type === devLogsFilter);
-  if (filtered.length === 0) {
-    c.innerHTML = '<p class="empty-state">Aucun log pour l\'instant.</p>';
-    return;
-  }
+  if (filtered.length === 0) { c.innerHTML = '<p class="empty-state">Aucun log pour l\'instant.</p>'; return; }
   c.innerHTML = filtered.map(l => {
     const icon = DEV_LOG_ICONS[l.type] || '📝';
-    const date = toDate(l.createdAt);
+    const date = toDate(l.created_at);
     const ds = date ? date.toLocaleDateString('fr-FR', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }) : '';
-    return `
-      <div class="dev-log">
-        <div class="dev-log-icon">${icon}</div>
-        <div class="dev-log-body">
-          <div class="dev-log-text">${l.text || ''}</div>
-          <div class="dev-log-meta">${escapeHtml(l.authorName || 'Système')} • ${ds}</div>
-        </div>
-      </div>
-    `;
+    return `<div class="dev-log"><div class="dev-log-icon">${icon}</div><div class="dev-log-body"><div class="dev-log-text">${l.text || ''}</div><div class="dev-log-meta">${escapeHtml(l.author_name || 'Système')} • ${ds}</div></div></div>`;
   }).join('');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — BINDING
+// PANEL DEV — BINDING & SIGNALEMENTS & OUTILS
 // ═══════════════════════════════════════════════════════════════════════════
 function bindDevTabs() {
-  const tabs = document.querySelectorAll('#dev-tabs .mini-tab');
-  tabs.forEach(tab => {
+  document.querySelectorAll('#dev-tabs .mini-tab').forEach(tab => {
     if (tab.dataset.boundDev) return;
     tab.dataset.boundDev = '1';
     tab.addEventListener('click', () => {
       const target = tab.dataset.mini;
-      if (target === 'dashboard')    loadDevStats();
-      if (target === 'logs')         loadDevLogs();
+      if (target === 'dashboard') loadDevStats();
+      if (target === 'logs') loadDevLogs();
       if (target === 'signalements') loadDevSignalements();
-      if (target === 'outils')       initDevTools();
+      if (target === 'outils') initDevTools();
       if (target === 'roles') {
         const c = $('dev-users-list');
-        if (c && !c.querySelector('.admin-user-card')) {
-          c.innerHTML = '<p class="empty-state">Tape un pseudo pour commencer</p>';
-        }
+        if (c && !c.querySelector('.admin-user-card')) c.innerHTML = '<p class="empty-state">Tape un pseudo pour commencer</p>';
       }
     });
   });
@@ -1989,92 +1999,65 @@ function bindDevTabs() {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — SIGNALEMENTS
-// ═══════════════════════════════════════════════════════════════════════════
 async function loadDevSignalements() {
-  const c = $('dev-signalements-list');
-  if (!c) return;
+  const c = $('dev-signalements-list'); if (!c) return;
   c.innerHTML = '<p class="empty-state">Chargement…</p>';
   try {
-    const q = query(collection(db, 'signalements'), orderBy('createdAt', 'desc'), limit(100));
-    const snap = await getDocs(q);
-    if (snap.empty) { c.innerHTML = '<p class="empty-state">Aucun signalement ✨</p>'; return; }
+    const { data, error } = await supabase.from('signalements').select('*').order('created_at', { ascending: false }).limit(100);
+    if (error) throw error;
+    if (!data || data.length === 0) { c.innerHTML = '<p class="empty-state">Aucun signalement ✨</p>'; return; }
     c.innerHTML = '';
-    snap.forEach(d => {
-      const data = d.data();
-      const date = toDate(data.createdAt);
+    data.forEach(sg => {
+      const date = toDate(sg.created_at);
       const ds = date ? date.toLocaleDateString('fr-FR', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }) : '';
-      const badge = data.status === 'pending'
+      const badge = sg.status === 'pending'
         ? '<span class="card-badge" style="background:rgba(255,107,122,0.15);color:var(--error);">⏳ En attente</span>'
         : '<span class="card-badge" style="background:rgba(61,220,151,0.15);color:var(--success);">✅ Traité</span>';
-      const card = document.createElement('div');
-      card.className = 'card';
+      const card = document.createElement('div'); card.className = 'card';
       card.innerHTML = `
         ${badge}
-        <h3>${escapeHtml(data.memberName || 'Membre')}</h3>
-        <p><strong>Raison :</strong> ${escapeHtml(data.raison || '')}</p>
-        <span class="card-meta">Signalé par ${escapeHtml(data.ecoutantName || 'Écoutant')} • ${ds}</span>
-        ${data.status === 'pending' ? `
+        <h3>${escapeHtml(sg.member_name || 'Membre')}</h3>
+        <p><strong>Raison :</strong> ${escapeHtml(sg.raison || '')}</p>
+        <span class="card-meta">Signalé par ${escapeHtml(sg.ecoutant_name || 'Écoutant')} • ${ds}</span>
+        ${sg.status === 'pending' ? `
           <div style="display:flex;gap:8px;margin-top:12px;">
-            <button class="btn btn-primary btn-small" data-sig-action="ok" data-sig-id="${d.id}">✅ Traité</button>
-            <button class="btn btn-danger btn-small" data-sig-action="delete" data-sig-id="${d.id}">🗑️ Supprimer</button>
-          </div>
-        ` : ''}
-      `;
+            <button class="btn btn-primary btn-small" data-sig-action="ok" data-sig-id="${sg.id}">✅ Traité</button>
+            <button class="btn btn-danger btn-small" data-sig-action="delete" data-sig-id="${sg.id}">🗑️ Supprimer</button>
+          </div>` : ''}`;
       c.appendChild(card);
     });
     c.querySelectorAll('[data-sig-action]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const id = btn.dataset.sigId;
-        const action = btn.dataset.sigAction;
-        btn.disabled = true;
-        btn.textContent = '⏳...';
+        const id = btn.dataset.sigId, action = btn.dataset.sigAction;
+        btn.disabled = true; btn.textContent = '⏳...';
         try {
           if (action === 'ok') {
-            await updateDoc(doc(db, 'signalements', id), {
-              status: 'handled', handledAt: serverTimestamp(),
-              handledBy: currentUser.uid, handledByName: currentUserData?.displayName || 'Dev'
-            });
-            await logAction('signalement', `<strong>${escapeHtml(currentUserData?.displayName || 'Dev')}</strong> a marqué un signalement comme traité`, { signalementId: id });
+            await supabase.from('signalements').update({
+              status: 'handled', handled_at: new Date().toISOString(),
+              handled_by: currentUser.id, handled_by_name: currentUserData?.display_name || 'Dev'
+            }).eq('id', id);
+            await logAction('signalement', `<strong>${escapeHtml(currentUserData?.display_name || 'Dev')}</strong> a marqué un signalement comme traité`, { signalementId: id });
           } else {
-            await deleteDoc(doc(db, 'signalements', id));
-            await logAction('signalement', `<strong>${escapeHtml(currentUserData?.displayName || 'Dev')}</strong> a supprimé un signalement`, { signalementId: id });
+            await supabase.from('signalements').delete().eq('id', id);
+            await logAction('signalement', `<strong>${escapeHtml(currentUserData?.display_name || 'Dev')}</strong> a supprimé un signalement`, { signalementId: id });
           }
           notify('Fait ✅', 'success');
           loadDevSignalements();
-        } catch (e) {
-          notify('Erreur : ' + e.message, 'error');
-          btn.disabled = false;
-        }
+        } catch (e) { notify('Erreur : ' + e.message, 'error'); btn.disabled = false; }
       });
     });
-  } catch (e) {
-    c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger les signalements.</p>';
-  }
+  } catch (e) { c.innerHTML = '<p class="empty-state">⚠️ Impossible de charger les signalements.</p>'; }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// SIGNALEMENT — FORMULAIRE
-// ═══════════════════════════════════════════════════════════════════════════
 const SIGNAL_CATEGORIES = [
-  '🚨 Comportement d\'un écoutant',
-  '💬 Contenu choquant dans un fil',
-  '📢 Spam / publicité',
-  '🎭 Faux profil / usurpation',
-  '😰 Contenu inquiétant',
-  '🔒 Problème de confidentialité',
-  '❓ Autre'
+  '🚨 Comportement d\'un écoutant', '💬 Contenu choquant dans un fil', '📢 Spam / publicité',
+  '🎭 Faux profil / usurpation', '😰 Contenu inquiétant', '🔒 Problème de confidentialité', '❓ Autre'
 ];
-
 function openSignalForm() {
   let categorie = '';
   const ov = openModal(`
     <div class="modal" style="max-width:520px;">
-      <div class="modal-header">
-        <div><div class="modal-title">🚨 Signaler</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Ton signalement sera traité en privé.</div></div>
-        <button class="modal-close">×</button>
-      </div>
+      <div class="modal-header"><div><div class="modal-title">🚨 Signaler</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Ton signalement sera traité en privé.</div></div><button class="modal-close">×</button></div>
       <div class="modal-body">
         <div class="field"><label>Titre du signalement</label><input type="text" id="sig-titre" maxlength="100" placeholder="Ex : Propos inquiétants dans un fil"></div>
         <div class="field" style="margin-top:14px;"><label>Catégorie</label><div class="signal-cats">${SIGNAL_CATEGORIES.map(c => `<button type="button" class="signal-cat" data-cat="${c}">${c}</button>`).join('')}</div></div>
@@ -2082,40 +2065,32 @@ function openSignalForm() {
         <p class="auth-error" id="sig-error" style="margin-top:10px;"></p>
       </div>
       <div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="sig-send">📩 Envoyer</button></div>
-    </div>
-  `);
+    </div>`);
   ov.querySelectorAll('.signal-cat').forEach(btn => btn.addEventListener('click', () => {
     ov.querySelectorAll('.signal-cat').forEach(b => b.classList.remove('active'));
     btn.classList.add('active'); categorie = btn.dataset.cat;
   }));
   ov.querySelector('#sig-send').addEventListener('click', async () => {
     const err = ov.querySelector('#sig-error');
-    const titre = ov.querySelector('#sig-titre').value.trim();
-    const desc = ov.querySelector('#sig-desc').value.trim();
+    const titre = ov.querySelector('#sig-titre').value.trim(), desc = ov.querySelector('#sig-desc').value.trim();
     err.textContent = '';
     if (!titre) { err.textContent = '⚠️ Ajoute un titre.'; return; }
     if (!categorie) { err.textContent = '⚠️ Choisis une catégorie.'; return; }
     if (!desc) { err.textContent = '⚠️ Ajoute une description.'; return; }
-    const btn = ov.querySelector('#sig-send');
-    btn.disabled = true; btn.textContent = '⏳ Envoi...';
+    const btn = ov.querySelector('#sig-send'); btn.disabled = true; btn.textContent = '⏳ Envoi...';
     try {
-      await addDoc(collection(db, 'signalements'), {
+      const { error } = await supabase.from('signalements').insert({
         titre, categorie, raison: desc,
-        memberId: currentUser.uid,
-        memberName: currentUserData?.displayName || 'Utilisateur',
-        ecoutantId: currentUser.uid,
-        ecoutantName: currentUserData?.displayName || 'Utilisateur',
-        status: 'pending', createdAt: serverTimestamp()
+        member_id: currentUser.id, member_name: currentUserData?.display_name || 'Utilisateur',
+        ecoutant_id: currentUser.id, ecoutant_name: currentUserData?.display_name || 'Utilisateur',
+        status: 'pending'
       });
-      await logAction('signalement', `<strong>${escapeHtml(currentUserData?.displayName || 'Utilisateur')}</strong> a créé un signalement : <strong>${escapeHtml(titre)}</strong>`, { categorie });
+      if (error) throw error;
+      await logAction('signalement', `<strong>${escapeHtml(currentUserData?.display_name || 'Utilisateur')}</strong> a créé un signalement : <strong>${escapeHtml(titre)}</strong>`, { categorie });
       ov.remove(); notify('Signalement envoyé ✅', 'success');
-    } catch (e) {
-      err.textContent = '❌ ' + e.message;
-      btn.disabled = false; btn.textContent = '📩 Envoyer';
-    }
+    } catch (e) { err.textContent = '❌ ' + e.message; btn.disabled = false; btn.textContent = '📩 Envoyer'; }
   });
 }
-
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('#btn-signaler-membre, #btn-signaler-eco, #btn-signaler-admin');
   if (!btn) return;
@@ -2123,57 +2098,55 @@ document.addEventListener('click', (e) => {
   openSignalForm();
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — OUTILS
-// ═══════════════════════════════════════════════════════════════════════════
 function initDevTools() {
   const ver = $('dev-version-text');
-  if (ver) ver.textContent = 'v1.0.0 — Bêta';
-
+  if (ver) ver.textContent = 'v1.0.0 — Bêta (Supabase)';
   const fb = $('dev-firebase-status');
   if (fb) {
-    if (window.iphaxAuth && window.iphaxDb) {
-      fb.textContent = '✅ Connecté (' + (window.iphaxAuth.currentUser?.email || 'inconnu') + ')';
-    } else {
-      fb.textContent = '❌ Non connecté';
-    }
+    if (supabase && currentUser) fb.textContent = '✅ Connecté (' + (currentUser.email || 'inconnu') + ')';
+    else fb.textContent = '❌ Non connecté';
   }
-
   const clearBtn = $('dev-clear-cache');
   if (clearBtn && !clearBtn.dataset.bound) {
     clearBtn.dataset.bound = '1';
     clearBtn.addEventListener('click', () => {
       if (!confirm('Vider le cache local (thème, préférences) ?')) return;
-      try {
-        localStorage.removeItem('iphax_theme');
-        notify('Cache vidé ✅', 'success');
-        setTimeout(() => location.reload(), 800);
-      } catch (e) { notify('Erreur : ' + e.message, 'error'); }
+      try { localStorage.removeItem('iphax_theme'); notify('Cache vidé ✅', 'success'); setTimeout(() => location.reload(), 800); }
+      catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
-
   const reloadBtn = $('dev-reload');
   if (reloadBtn && !reloadBtn.dataset.bound) {
     reloadBtn.dataset.bound = '1';
-    reloadBtn.addEventListener('click', () => {
-      if (!confirm('Recharger l\'application ?')) return;
-      location.reload();
-    });
+    reloadBtn.addEventListener('click', () => { if (!confirm('Recharger l\'application ?')) return; location.reload(); });
   }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// AUTH STATE
+// AUTH STATE (SUPABASE)
 // ═══════════════════════════════════════════════════════════════════════════
-onAuthStateChanged(auth, async user => {
+supabase.auth.onAuthStateChange(async (event, session) => {
   authReady = true;
-  if (user) {
-    currentUser = user;
+  if (session && session.user) {
+    currentUser = session.user;
     try {
-      const snap = await getDoc(doc(db, 'users', user.uid));
-      if (snap.exists()) {
-        currentUserData = snap.data();
-        if (currentUserData.theme) applyTheme(currentUserData.theme);
+      const { data: profile } = await supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+      if (profile) {
+        currentUserData = profile;
+        if (profile.theme) applyTheme(profile.theme);
+
+        const bulle = sessionStorage.getItem('iphax_bulle_choisie');
+        if (bulle) {
+          sessionStorage.removeItem('iphax_bulle_choisie');
+          const role = profile.role || 'membre';
+          if (!roleCompatibleAvecBulle(role, bulle)) {
+            await supabase.auth.signOut();
+            showScreen('screen-auth');
+            setTimeout(() => showError('login-error', `🚫 Mauvais espace. Utilise « ${LABELS_ESPACES[bulleDepuisRole(role)]} ».`), 300);
+            return;
+          }
+          routeUser(profile);
+        }
       }
     } catch (e) {}
   } else {
@@ -2185,44 +2158,25 @@ onAuthStateChanged(auth, async user => {
       unsubAdminNews, unsubEcoNews, unsubAdminDemandes,
       unsubFilPosts, unsubFilsList, unsubDemandesPerso,
       unsubDevLogs
-    ].forEach(u => {
-      if (typeof u === 'function') {
-        try { u(); } catch (e) {}
-      }
-    });
-    memberChatUnsub = null;
-    ecoChatUnsub = null;
-    unsubEcoAttente = null;
-    unsubEcoMes = null;
-    unsubEcoResolues = null;
-    unsubAdminNews = null;
-    unsubEcoNews = null;
-    unsubAdminDemandes = null;
-    unsubFilPosts = null;
-    unsubFilsList = null;
-    unsubDemandesPerso = null;
-    unsubDevLogs = null;
-    memberConvId = null;
-    ecoConvId = null;
+    ].forEach(u => { if (typeof u === 'function') { try { u(); } catch (e) {} } });
+    memberChatUnsub = null; ecoChatUnsub = null;
+    unsubEcoAttente = null; unsubEcoMes = null; unsubEcoResolues = null;
+    unsubAdminNews = null; unsubEcoNews = null; unsubAdminDemandes = null;
+    unsubFilPosts = null; unsubFilsList = null; unsubDemandesPerso = null;
+    unsubDevLogs = null; memberConvId = null; ecoConvId = null;
   }
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// PANEL ÉCOUTANT — RENDU
+// PANEL ÉCOUTANT — RENDU & ÉVÉNEMENTS
 // ═══════════════════════════════════════════════════════════════════════════
 function renderEcoPanel(conv) {
-  const body = $('chat-eco-panel-body');
-  if (!body) return;
+  const body = $('chat-eco-panel-body'); if (!body) return;
+  if (!conv) { body.innerHTML = '<p class="empty-state">Aucune conversation.</p>'; return; }
 
-  if (!conv) {
-    body.innerHTML = '<p class="empty-state">Aucune conversation.</p>';
-    return;
-  }
-
-  const dateDebut = toDate(conv.createdAt);
+  const dateDebut = toDate(conv.created_at);
   const dateDebutStr = dateDebut ? dateDebut.toLocaleDateString('fr-FR', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }) : '—';
-
-  const derniereActivite = toDate(conv.lastMessageAt);
+  const derniereActivite = toDate(conv.last_message_at);
   let tempsEcoule = '—';
   if (derniereActivite) {
     const diff = Math.floor((Date.now() - derniereActivite.getTime()) / 1000);
@@ -2231,17 +2185,10 @@ function renderEcoPanel(conv) {
     else if (diff < 86400) tempsEcoule = `il y a ${Math.floor(diff/3600)} h`;
     else tempsEcoule = `il y a ${Math.floor(diff/86400)} j`;
   }
-
-  const statusLabel = conv.status === 'waiting' ? '⏳ En attente'
-                    : conv.status === 'claimed' ? '💚 En cours'
-                    : conv.status === 'resolved' ? '✅ Résolue'
-                    : conv.status === 'abandoned' ? '🚪 Abandonnée'
-                    : conv.status || '—';
-
+  const statusLabel = conv.status === 'waiting' ? '⏳ En attente' : conv.status === 'claimed' ? '💚 En cours' : conv.status === 'resolved' ? '✅ Résolue' : conv.status === 'abandoned' ? '🚪 Abandonnée' : conv.status || '—';
   const typeLabel = conv.type === 'referent' ? '👤 Référent' : '💬 Éphémère';
 
   body.innerHTML = `
-    <!-- Bloc infos conversation -->
     <div class="panel-block panel-infos">
       <div class="panel-block-title">📋 Infos conversation</div>
       <div class="panel-info-row"><span class="panel-info-label">Statut</span><span class="panel-info-value">${statusLabel}</span></div>
@@ -2249,272 +2196,180 @@ function renderEcoPanel(conv) {
       <div class="panel-info-row"><span class="panel-info-label">Début</span><span class="panel-info-value">${dateDebutStr}</span></div>
       <div class="panel-info-row"><span class="panel-info-label">Dernier msg</span><span class="panel-info-value">${tempsEcoule}</span></div>
     </div>
-
-    <!-- Actions rapides -->
     <div class="panel-block panel-actions">
-      <button class="panel-btn panel-btn-danger" id="panel-quit">
-        <span class="panel-btn-icon">🚪</span>
-        <span>Quitter la conversation</span>
-      </button>
-      <button class="panel-btn" id="panel-transfer">
-        <span class="panel-btn-icon">🔄</span>
-        <span>Transférer à un écoutant</span>
-      </button>
-      <button class="panel-btn panel-btn-success" id="panel-resolve">
-        <span class="panel-btn-icon">✅</span>
-        <span>Marquer résolu</span>
-      </button>
+      <button class="panel-btn panel-btn-danger" id="panel-quit"><span class="panel-btn-icon">🚪</span><span>Quitter la conversation</span></button>
+      <button class="panel-btn" id="panel-transfer"><span class="panel-btn-icon">🔄</span><span>Transférer à un écoutant</span></button>
+      <button class="panel-btn panel-btn-success" id="panel-resolve"><span class="panel-btn-icon">✅</span><span>Marquer résolu</span></button>
     </div>
-
-    <!-- Marqueurs -->
     <div class="panel-block">
       <div class="panel-block-title">🏷️ Marqueurs</div>
       <div class="panel-toggles">
-        <button class="panel-toggle ${conv.marked ? 'active' : ''}" id="panel-marked">
-          <span>⭐</span> Important
-        </button>
-        <button class="panel-toggle ${conv.pinned ? 'active' : ''}" id="panel-pinned">
-          <span>📌</span> Épingler
-        </button>
+        <button class="panel-toggle ${conv.marked ? 'active' : ''}" id="panel-marked"><span>⭐</span> Important</button>
+        <button class="panel-toggle ${conv.pinned ? 'active' : ''}" id="panel-pinned"><span>📌</span> Épingler</button>
       </div>
     </div>
-
-    <!-- Urgence perso -->
     <div class="panel-block">
       <div class="panel-block-title">🎯 Urgence perso</div>
-      <div class="panel-urgence">
-        ${[1,2,3,4,5].map(n => `<button class="panel-urgence-btn ${conv.urgenceEco === n ? 'active' : ''}" data-urg="${n}">${n}</button>`).join('')}
-      </div>
+      <div class="panel-urgence">${[1,2,3,4,5].map(n => `<button class="panel-urgence-btn ${conv.urgence_eco === n ? 'active' : ''}" data-urg="${n}">${n}</button>`).join('')}</div>
       <p class="panel-hint">Ton évaluation personnelle</p>
     </div>
-
-    <!-- Notes internes -->
     <div class="panel-block panel-notes">
       <div class="panel-block-title">📝 Notes internes</div>
-      <textarea id="panel-notes-textarea" placeholder="Note ce que tu veux ici (visible par toi uniquement)…">${escapeHtml(conv.notesInternes || '')}</textarea>
+      <textarea id="panel-notes-textarea" placeholder="Note ce que tu veux ici (visible par toi uniquement)…">${escapeHtml(conv.notes_internes || '')}</textarea>
       <button class="panel-btn panel-btn-primary" id="panel-notes-save">💾 Enregistrer les notes</button>
     </div>
-
-    <!-- Signaler -->
     <div class="panel-block">
-      <button class="panel-btn panel-btn-danger" id="panel-signaler">
-        <span class="panel-btn-icon">🚨</span>
-        <span>Signaler</span>
-      </button>
+      <button class="panel-btn panel-btn-danger" id="panel-signaler"><span class="panel-btn-icon">🚨</span><span>Signaler</span></button>
     </div>
   `;
   bindEcoPanelEvents(conv);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL ÉCOUTANT — BINDING DES ÉVÉNEMENTS
-// ═══════════════════════════════════════════════════════════════════════════
 function bindEcoPanelEvents(conv) {
   if (!conv) return;
-  const ref = doc(db, 'conversations', conv.id);
 
-  // ─── ⭐ Important (toggle) ───
   const btnMarked = $('panel-marked');
   if (btnMarked) {
     btnMarked.addEventListener('click', async () => {
       const newVal = !conv.marked;
       try {
-        await updateDoc(ref, { marked: newVal });
-        conv.marked = newVal;
-        btnMarked.classList.toggle('active', newVal);
-        const c = ecoMesCache.find(x => x.id === conv.id);
-        if (c) c.marked = newVal;
+        const { error } = await supabase.from('conversations').update({ marked: newVal }).eq('id', conv.id);
+        if (error) throw error;
+        conv.marked = newVal; btnMarked.classList.toggle('active', newVal);
+        const c = ecoMesCache.find(x => x.id === conv.id); if (c) c.marked = newVal;
         renderMesConvs();
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
 
-  // ─── 📌 Épingler (toggle) ───
   const btnPinned = $('panel-pinned');
   if (btnPinned) {
     btnPinned.addEventListener('click', async () => {
       const newVal = !conv.pinned;
       try {
-        await updateDoc(ref, { pinned: newVal });
-        conv.pinned = newVal;
-        btnPinned.classList.toggle('active', newVal);
-        const c = ecoMesCache.find(x => x.id === conv.id);
-        if (c) c.pinned = newVal;
+        const { error } = await supabase.from('conversations').update({ pinned: newVal }).eq('id', conv.id);
+        if (error) throw error;
+        conv.pinned = newVal; btnPinned.classList.toggle('active', newVal);
+        const c = ecoMesCache.find(x => x.id === conv.id); if (c) c.pinned = newVal;
         renderMesConvs();
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
 
-  // ─── 🎯 Urgence perso (1-5) ───
   document.querySelectorAll('.panel-urgence-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const v = parseInt(btn.dataset.urg, 10);
-      const newVal = (conv.urgenceEco === v) ? null : v;
+      const newVal = (conv.urgence_eco === v) ? null : v;
       try {
-        await updateDoc(ref, { urgenceEco: newVal });
-        conv.urgenceEco = newVal;
-        document.querySelectorAll('.panel-urgence-btn').forEach(b => {
-          b.classList.toggle('active', parseInt(b.dataset.urg, 10) === newVal);
-        });
+        const { error } = await supabase.from('conversation_internal_notes').upsert({
+          conv_id: conv.id, urgence_eco: newVal, updated_at: new Date().toISOString()
+        }, { onConflict: 'conv_id' });
+        if (error) throw error;
+        conv.urgence_eco = newVal;
+        document.querySelectorAll('.panel-urgence-btn').forEach(b => b.classList.toggle('active', parseInt(b.dataset.urg, 10) === newVal));
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   });
 
-  // ─── 📝 Enregistrer notes ───
   const btnNotesSave = $('panel-notes-save');
   if (btnNotesSave) {
     btnNotesSave.addEventListener('click', async () => {
-      const ta = $('panel-notes-textarea');
-      if (!ta) return;
+      const ta = $('panel-notes-textarea'); if (!ta) return;
       const t = ta.value.trim();
       try {
-        await updateDoc(ref, { notesInternes: t || null });
-        conv.notesInternes = t || null;
+        const { error } = await supabase.from('conversation_internal_notes').upsert({
+          conv_id: conv.id, notes_internes: t || null, updated_at: new Date().toISOString()
+        }, { onConflict: 'conv_id' });
+        if (error) throw error;
+        conv.notes_internes = t || null;
         notify('Notes enregistrées ✅', 'success');
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
 
-  // ─── ✅ Marquer résolu ───
   const btnResolve = $('panel-resolve');
   if (btnResolve) {
     btnResolve.addEventListener('click', async () => {
       if (!confirm('Marquer cette conversation comme résolue ?')) return;
       try {
-        await updateDoc(ref, { status: 'resolved', resolvedAt: serverTimestamp() });
-        await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a marqué une conversation comme résolue`);
+        const { error } = await supabase.from('conversations').update({ status: 'resolved', resolved_at: new Date().toISOString() }).eq('id', conv.id);
+        if (error) throw error;
+        await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a marqué une conversation comme résolue`);
         notify('Conversation résolue ✅', 'success');
         if (ecoChatUnsub) { ecoChatUnsub(); ecoChatUnsub = null; }
-        ecoConvId = null;
-        openPage('app-ecoutant', 'conversations');
-        setActiveNav('app-ecoutant', 'conversations');
+        ecoConvId = null; openPage('app-ecoutant', 'conversations'); setActiveNav('app-ecoutant', 'conversations');
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
 
-  // ─── 🚪 Quitter ───
   const btnQuit = $('panel-quit');
   if (btnQuit) {
     btnQuit.addEventListener('click', async () => {
       if (!confirm('Quitter cette conversation ? Elle repassera en attente pour un autre écoutant.')) return;
       try {
-        await updateDoc(ref, {
-          status: 'waiting',
-          claimedBy: null,
-          claimedByName: null,
-          claimedAt: null
-        });
-        await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a quitté une conversation`);
+        const { error } = await supabase.from('conversations').update({ status: 'waiting', claimed_by: null, claimed_by_name: null, claimed_at: null }).eq('id', conv.id);
+        if (error) throw error;
+        await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a quitté une conversation`);
         notify('Conversation remise en attente ✅', 'success');
         if (ecoChatUnsub) { ecoChatUnsub(); ecoChatUnsub = null; }
-        ecoConvId = null;
-        openPage('app-ecoutant', 'conversations');
-        setActiveNav('app-ecoutant', 'conversations');
+        ecoConvId = null; openPage('app-ecoutant', 'conversations'); setActiveNav('app-ecoutant', 'conversations');
       } catch (e) { notify('Erreur : ' + e.message, 'error'); }
     });
   }
 
-  // ─── 🚨 Signaler ───
-  const btnSig = $('panel-signaler');
-  if (btnSig) {
-    btnSig.addEventListener('click', () => openSignalerModal(conv));
-  }
-
-  // ─── 🔄 Transférer ───
-  const btnTr = $('panel-transfer');
-  if (btnTr) {
-    btnTr.addEventListener('click', () => openTransferModal(conv));
-  }
+  $('panel-signaler')?.addEventListener('click', () => openSignalerModal(conv));
+  $('panel-transfer')?.addEventListener('click', () => openTransferModal(conv));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL ÉCOUTANT — TRANSFERT
-// ═══════════════════════════════════════════════════════════════════════════
 async function openTransferModal(conv) {
   let ecoutants = [];
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
-    snap.forEach(d => {
-      const u = d.data();
-      if (estEcoutant(u.role) && d.id !== currentUser.uid) {
-        ecoutants.push({ id: d.id, ...u });
-      }
-    });
-  } catch (e) {
-    notify('Impossible de charger les écoutants.', 'error');
-    return;
-  }
+    const { data } = await supabase.from('users_public').select('*').in('role', ['ecoutant','responsable','chef_service']).neq('id', currentUser.id).limit(200);
+    ecoutants = data || [];
+  } catch (e) { notify('Impossible de charger les écoutants.', 'error'); return; }
 
-  if (ecoutants.length === 0) {
-    notify('Aucun autre écoutant disponible.', 'warning');
-    return;
-  }
-
+  if (ecoutants.length === 0) { notify('Aucun autre écoutant disponible.', 'warning'); return; }
   let selectedId = null;
 
   const ov = openModal(`
     <div class="modal" style="max-width:520px;">
-      <div class="modal-header">
-        <div><div class="modal-title">🔄 Transférer la conversation</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Choisis l'écoutant qui reprendra.</div></div>
-        <button class="modal-close">×</button>
-      </div>
+      <div class="modal-header"><div><div class="modal-title">🔄 Transférer la conversation</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Choisis l'écoutant qui reprendra.</div></div><button class="modal-close">×</button></div>
       <div class="modal-body">
-        <div class="field">
-          <label>Écoutant</label>
-          <div class="transfer-list">
-            ${ecoutants.map(e => `<button type="button" class="transfer-item" data-uid="${e.id}"><span class="transfer-avatar">${e.avatar || '🧑‍⚕️'}</span><span class="transfer-name">${escapeHtml(e.displayName || 'Écoutant')}<br><small>@${escapeHtml(e.username || '')}</small></span></button>`).join('')}
-          </div>
-        </div>
-        <div class="field" style="margin-top:14px;">
-          <label>Note pour l'autre écoutant (facultatif)</label>
-          <textarea id="transfer-note" maxlength="300" style="min-height:80px;" placeholder="Ex : je dois partir, je te laisse la suite…"></textarea>
-        </div>
+        <div class="field"><label>Écoutant</label><div class="transfer-list">${ecoutants.map(e => `<button type="button" class="transfer-item" data-uid="${e.id}"><span class="transfer-avatar">${e.avatar || '🧑‍⚕️'}</span><span class="transfer-name">${escapeHtml(e.display_name || 'Écoutant')}<br><small>@${escapeHtml(e.username || '')}</small></span></button>`).join('')}</div></div>
+        <div class="field" style="margin-top:14px;"><label>Note pour l'autre écoutant (facultatif)</label><textarea id="transfer-note" maxlength="300" style="min-height:80px;" placeholder="Ex : je dois partir, je te laisse la suite…"></textarea></div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-ghost modal-close">Annuler</button>
-        <button class="btn btn-primary" id="transfer-confirm" disabled>🔄 Transférer</button>
-      </div>
-    </div>
-  `);
+      <div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="transfer-confirm" disabled>🔄 Transférer</button></div>
+    </div>`);
 
-  ov.querySelectorAll('.transfer-item').forEach(item => {
-    item.addEventListener('click', () => {
-      ov.querySelectorAll('.transfer-item').forEach(i => i.classList.remove('active'));
-      item.classList.add('active');
-      selectedId = item.dataset.uid;
-      ov.querySelector('#transfer-confirm').disabled = false;
-    });
-  });
+  ov.querySelectorAll('.transfer-item').forEach(item => item.addEventListener('click', () => {
+    ov.querySelectorAll('.transfer-item').forEach(i => i.classList.remove('active'));
+    item.classList.add('active'); selectedId = item.dataset.uid;
+    ov.querySelector('#transfer-confirm').disabled = false;
+  }));
 
   ov.querySelector('#transfer-confirm').addEventListener('click', async () => {
     if (!selectedId) return;
     const newEco = ecoutants.find(e => e.id === selectedId);
     const note = ov.querySelector('#transfer-note').value.trim();
     const btn = ov.querySelector('#transfer-confirm');
-    btn.disabled = true;
-    btn.textContent = '⏳ Transfert…';
+    btn.disabled = true; btn.textContent = '⏳ Transfert…';
     try {
-      await updateDoc(doc(db, 'conversations', conv.id), {
-        claimedBy: newEco.id,
-        claimedByName: newEco.displayName || 'Écoutant',
-        claimedAt: serverTimestamp(),
-        transferNote: note || null,
-        transferredFrom: currentUser.uid,
-        transferredFromName: currentUserData?.displayName || 'Écoutant',
-        transferredAt: serverTimestamp()
-      });
-      await logAction('conversation', `<strong>${escapeHtml(currentUserData?.displayName || 'Écoutant')}</strong> a transféré une conversation à <strong>${escapeHtml(newEco.displayName || 'Écoutant')}</strong>`);
-      ov.remove();
-      notify(`Transférée à ${newEco.displayName || 'Écoutant'} ✅`, 'success');
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('conversations').update({
+        claimed_by: newEco.id, claimed_by_name: newEco.display_name || 'Écoutant', claimed_at: now,
+        transferred_from: currentUser.id, transferred_from_name: currentUserData?.display_name || 'Écoutant', transferred_at: now
+      }).eq('id', conv.id);
+      if (error) throw error;
+      if (note) {
+        await supabase.from('conversation_internal_notes').upsert({
+          conv_id: conv.id, transfer_note: note, updated_at: now
+        }, { onConflict: 'conv_id' });
+      }
+      await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a transféré une conversation à <strong>${escapeHtml(newEco.display_name || 'Écoutant')}</strong>`);
+      ov.remove(); notify(`Transférée à ${newEco.display_name || 'Écoutant'} ✅`, 'success');
       if (ecoChatUnsub) { ecoChatUnsub(); ecoChatUnsub = null; }
-      ecoConvId = null;
-      openPage('app-ecoutant', 'conversations');
-      setActiveNav('app-ecoutant', 'conversations');
-    } catch (e) {
-      notify('Erreur : ' + e.message, 'error');
-      btn.disabled = false;
-      btn.textContent = '🔄 Transférer';
-    }
+      ecoConvId = null; openPage('app-ecoutant', 'conversations'); setActiveNav('app-ecoutant', 'conversations');
+    } catch (e) { notify('Erreur : ' + e.message, 'error'); btn.disabled = false; btn.textContent = '🔄 Transférer'; }
   });
 }
 
@@ -2523,53 +2378,31 @@ function urlBase64ToUint8Array(base64String) {
   const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
   return outputArray;
 }
 
 async function activerNotifications() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    alert("Les notifications ne sont pas supportées sur ce navigateur.");
-    return;
+    alert("Les notifications ne sont pas supportées sur ce navigateur."); return;
   }
-
   try {
     const registration = await navigator.serviceWorker.register('/sw.js');
     const permission = await Notification.requestPermission();
-    
-    if (permission !== 'granted') {
-      alert("Vous avez refusé les notifications.");
-      return;
-    }
-
-    // Votre clé publique
-    const publicVapidKey = 'BHF5GyZeVDOMQO4a_-jFfrYAR-LbeIZhLXiXVm6duOeeJ_zQKHg3xHZq1m6VC-TRl1-Bs_Lc2QPTG3cW-mudGMY'; 
-    
+    if (permission !== 'granted') { alert("Vous avez refusé les notifications."); return; }
+    const publicVapidKey = 'BHF5GyZeVDOMQO4a_-jFfrYAR-LbeIZhLXiXVm6duOeeJ_zQKHg3xHZq1m6VC-TRl1-Bs_Lc2QPTG3cW-mudGMY';
     const subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicVapidKey)
+      userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicVapidKey)
     });
-
-    console.log("Abonnement réussi :", JSON.stringify(subscription));
-    
-    // On envoie l'abonnement à notre future API Vercel
     await fetch('/api/save-subscription', {
-      method: 'POST',
-      body: JSON.stringify(subscription),
-      headers: { 'Content-Type': 'application/json' }
+      method: 'POST', body: JSON.stringify(subscription), headers: { 'Content-Type': 'application/json' }
     });
-
     alert("Notifications activées !");
-
-  } catch (error) {
-    console.error("Erreur :", error);
-  }
+  } catch (error) { console.error("Erreur :", error); }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // INIT GLOBAL
 // ═══════════════════════════════════════════════════════════════════════════
 setupFilsButtons();
-console.log('✅ main.js chargé et prêt');
+console.log('✅ main.js chargé et prêt (Supabase)');
