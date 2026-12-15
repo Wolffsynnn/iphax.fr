@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// IPHAX — main.js COMPLET (MIGRÉ SUPABASE) — PARTIE 1/2
+// IPHAX — main.js COMPLET (SUPABASE + BOT + ÉVOLUTIONS) — PARTIE 1/2
 // ═══════════════════════════════════════════════════════════════════════════
 import { supabase } from './supabaseClient.js';
 
@@ -44,9 +44,11 @@ window.alert = (msg) => notify(msg, 'auto');
 // ÉTAT
 // ═══════════════════════════════════════════════════════════════════════════
 let currentUser = null, currentUserData = null, authReady = false, currentBulle = 'membre';
-let memberConvId = null, memberChatUnsub = null;
+let memberConvId = null, memberChatUnsub = null, memberWaitTimer = null;
 let ecoConvId = null, ecoChatUnsub = null;
 let ecoAttenteCache = [], ecoMesCache = [], ecoResoluesCache = [];
+let ecoAttenteFilter = 'Tout', ecoMesFilter = 'Tout', adminConvFilter = 'Tout';
+let ecoStatus = localStorage.getItem('iphax_eco_status') || 'disponible';
 let unsubEcoAttente = null, unsubEcoMes = null, unsubEcoResolues = null;
 let unsubAdminNews = null, unsubEcoNews = null, unsubAdminDemandes = null, unsubFilsList = null;
 let currentFilId = null, currentFilData = null, unsubFilPosts = null, unsubDemandesPerso = null;
@@ -63,7 +65,17 @@ const MOOD_ELEMENTS = [{id:'humeur',label:'😊 Humeur'},{id:'sommeil',label:'�
 const MOOD_COLORS = [{name:'Excellent',hex:'#0F2551'},{name:'Très bien',hex:'#1B7A4D'},{name:'Bien',hex:'#A8E6CF'},{name:'Moyen',hex:'#FFD93D'},{name:'Bof',hex:'#FF9F45'},{name:'Mal',hex:'#E04A5A'},{name:'Très mal',hex:'#7A1525'}];
 const ELEMENT_COLORS = ['#FFD93D','#A78BFA','#FF9F45','#E04A5A','#3DDC97','#00E5FF','#5EB0FF'];
 const MOTIFS = ['Anxiété','Solitude','Tristesse','Colère','Harcèlement','Famille','École','Amitié','Amour','Deuil','Autre'];
+const ATTENTES_ECHANGE = ['Juste être écouté·e (vider mon sac)', 'Avoir des conseils et pistes', 'Discuter pour me changer les idées'];
+const TRANCHES_AGE = ['Sans préférence', '15-17 ans', '18-25 ans', '25+ ans'];
+const GENRES_ECO = ['Sans préférence', 'Garçon', 'Fille', 'Autre'];
+const TYPES_ECO = ['Sans préférence', 'Bénévole', 'Pro'];
 const AVATARS = ['🌙','⭐','✨','🌌','🌠','🦉','🐱','🐶','🦊','🐰','🐼','🦋','🌸','🌺','🌻','🍀','💙','🎧','🎨','📚'];
+
+const BOT_MESSAGES_SOUTIEN = [
+  "💙 En attendant qu'un écoutant arrive, prends une grande inspiration : inspire 4 secondes, bloque 4 secondes, expire 6 secondes.",
+  "✨ Tu as bien fait de venir parler ici. Tu n'es pas seul·e, quelqu'un va te lire avec bienveillance.",
+  "🌙 Si l'attente te semble longue, n'hésite pas à écrire tout ce que tu ressens ici : ton écoutant lira tout dès son arrivée."
+];
 
 const THEMES = [
   { id:'iphax',     label:'Iphax',      colors:['#050E24','#0A1A3D','#00E5FF'] },
@@ -93,6 +105,7 @@ function calculerAge(date) { const auj = new Date(), naiss = new Date(date); let
 function toDate(ts) { if (!ts) return null; return ts instanceof Date ? ts : new Date(ts); }
 function toMs(ts) { const d = toDate(ts); return d ? d.getTime() : 0; }
 function formatTime(ts) { const d = toDate(ts); return d ? d.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }) : ''; }
+function formatDateTime(ts) { const d = toDate(ts); return d ? d.toLocaleDateString('fr-FR', { day:'2-digit', month:'short' }) + ' · ' + d.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }) : ''; }
 function formatDate(ts) { const d = toDate(ts); return d ? d.toLocaleDateString('fr-FR', { day:'2-digit', month:'short' }) : ''; }
 function getMonthKey(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
 function getDaysInMonth(d) { return new Date(d.getFullYear(), d.getMonth()+1, 0).getDate(); }
@@ -139,6 +152,29 @@ function openModal(html, onMount) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// GUIDE DE PREMIÈRE UTILISATION
+// ═══════════════════════════════════════════════════════════════════════════
+function openOnboardingGuide(force = false) {
+  if (!force && localStorage.getItem('iphax_guide_seen') === '1') return;
+  localStorage.setItem('iphax_guide_seen', '1');
+  openModal(`
+    <div class="modal" style="max-width:500px;">
+      <div class="modal-header">
+        <div><div class="modal-title">👋 Bienvenue sur Iphax</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Petit guide rapide pour bien démarrer</div></div>
+        <button class="modal-close">×</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:13.5px;line-height:1.6;">
+        <div class="card" style="margin:0;"><strong>💬 Écouter</strong><br>Remplis le formulaire pour être mis en relation avec un écoutant. Tu peux revenir discuter à tout moment.</div>
+        <div class="card" style="margin:0;"><strong>📔 Espace perso (100% privé)</strong><br>Journal intime, Mood Tracker, Objectifs et Rappels positifs : personne d'autre ne peut lire ton journal privé.</div>
+        <div class="card" style="margin:0;"><strong>💭 Fils &amp; 📰 News</strong><br>Partage dans le fil général (même anonymement) et lis les actus du collectif.</div>
+        <div class="card" style="margin:0;"><strong>❓ Besoin d'aide ?</strong><br>Retrouve le <strong>Centre d'aide</strong> dans ton Profil, et ce guide à tout moment dans <strong>Paramètres</strong>.</div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary btn-full modal-close">C'est parti 💙</button></div>
+    </div>
+  `);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // INTRO + ROUTAGE
 // ═══════════════════════════════════════════════════════════════════════════
 $('btn-continuer')?.addEventListener('click', async () => {
@@ -159,7 +195,7 @@ function routeUser(data) {
   const role = data.role || 'membre';
   if (aAccesAdmin(role)) { showScreen('app-admin'); setTimeout(initAdmin, 100); }
   else if (estEcoutant(role)) { showScreen('app-ecoutant'); setTimeout(initEcoutant, 100); }
-  else { showScreen('app-membre'); setTimeout(initMembre, 100); }
+  else { showScreen('app-membre'); setTimeout(() => { initMembre(); openOnboardingGuide(false); }, 100); }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -193,6 +229,10 @@ document.querySelectorAll('.toggle-eye').forEach(btn => btn.addEventListener('cl
   input.type = isP ? 'text' : 'password';
   btn.style.color = isP ? 'var(--accent)' : 'var(--text-muted)';
 }));
+document.querySelector('.forgot-link')?.addEventListener('click', e => {
+  e.preventDefault();
+  notify('⏳ Fonctionnalité bientôt disponible (Coming soon).', 'info');
+});
 formSignup?.addEventListener('submit', async e => {
   e.preventDefault(); clearError('signup-error');
   const email = $('signup-email').value.trim(), username = $('signup-username').value.trim();
@@ -208,11 +248,7 @@ formSignup?.addEventListener('submit', async e => {
     if (available === false) return showError('signup-error', '❌ Ce nom d\'utilisateur est déjà pris.');
 
     const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { username, display_name: displayName, birthdate, age }
-      }
+      email, password, options: { data: { username, display_name: displayName, birthdate, age } }
     });
     if (error) throw error;
     if (!data.session) {
@@ -248,14 +284,9 @@ $('btn-google')?.addEventListener('click', async () => {
   clearError('login-error'); clearError('signup-error');
   sessionStorage.setItem('iphax_bulle_choisie', currentBulle);
   try {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin }
-    });
+    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } });
     if (error) throw error;
-  } catch (error) {
-    showError('login-error', traductError(error));
-  }
+  } catch (error) { showError('login-error', traductError(error)); }
 });
 
 // CGU
@@ -276,9 +307,7 @@ btnAcceptCgu?.addEventListener('click', async () => {
   if (!currentUser) return;
   try {
     const { error } = await supabase.from('profiles').update({
-      cgu_accepted: true,
-      cgu_accepted_at: new Date().toISOString(),
-      cgu_version: '1.0'
+      cgu_accepted: true, cgu_accepted_at: new Date().toISOString(), cgu_version: '1.0'
     }).eq('id', currentUser.id);
     if (error) throw error;
     currentUserData.cgu_accepted = true;
@@ -318,6 +347,7 @@ bindBack('btn-back-perso', 'app-membre', 'perso');
 bindBack('btn-back-perso-journal', 'app-membre', 'perso');
 bindBack('btn-back-perso-objectifs', 'app-membre', 'perso');
 bindBack('btn-back-perso-rappels', 'app-membre', 'perso');
+bindBack('btn-back-profil-aide', 'app-membre', 'profil');
 bindBack('btn-back-fils', 'app-membre', 'fils');
 bindBack('btn-back-chat-eco', 'app-ecoutant', 'conversations');
 bindBack('btn-back-fils-eco', 'app-ecoutant', 'fils');
@@ -399,10 +429,7 @@ async function saveMoodData() {
   if (!currentUser) return;
   try {
     const { error } = await supabase.from('moods').upsert({
-      user_id: currentUser.id,
-      month_key: getMonthKey(moodMonth),
-      cells: moodData,
-      updated_at: new Date().toISOString()
+      user_id: currentUser.id, month_key: getMonthKey(moodMonth), cells: moodData, updated_at: new Date().toISOString()
     }, { onConflict: 'user_id,month_key' });
     if (error) throw error;
   } catch (e) { notify('Impossible d\'enregistrer.', 'error'); }
@@ -434,7 +461,7 @@ function openMoodPicker(day, elementId) {
 $('mood-prev')?.addEventListener('click', async () => { moodMonth.setMonth(moodMonth.getMonth() - 1); await loadMoodData(); renderMoodTable(); });
 $('mood-next')?.addEventListener('click', async () => { moodMonth.setMonth(moodMonth.getMonth() + 1); await loadMoodData(); renderMoodTable(); });
 
-// JOURNAL
+// JOURNAL, OBJECTIFS, RAPPELS
 async function loadJournal() {
   const list = $('journal-list'); if (!list || !currentUser) return;
   try {
@@ -504,7 +531,6 @@ $('btn-new-journal')?.addEventListener('click', () => {
   });
 });
 
-// OBJECTIFS
 async function loadObjectifs() {
   const list = $('objectifs-list'); if (!list || !currentUser) return;
   try {
@@ -535,7 +561,6 @@ $('btn-new-objectif')?.addEventListener('click', () => {
   });
 });
 
-// RAPPELS
 async function loadRappels() {
   const list = $('rappels-list'); if (!list || !currentUser) return;
   try {
@@ -562,21 +587,35 @@ $('btn-new-rappel')?.addEventListener('click', () => {
   });
 });
 
-// FORMULAIRE CONVERSATION
+// ═══════════════════════════════════════════════════════════════════════════
+// FORMULAIRE RETRAVAILLÉ & BOT AUTOMATIQUE
+// ═══════════════════════════════════════════════════════════════════════════
 function openConvForm(type) {
   return new Promise(resolve => {
-    let motif = '', urgence = 3, mots = '';
+    let motif = '', urgence = 3, attente = ATTENTES_ECHANGE[0];
+    let prefAge = 'Sans préférence', prefGenre = 'Sans préférence', prefType = 'Sans préférence', mots = '';
     const isRef = type === 'referent';
     const overlay = openModal(`
-      <div class="modal" style="max-width:560px;">
-        <div class="modal-header"><div><div class="modal-title">${isRef ? '👤 Trouver mon écoutant' : '💬 Nouvelle demande'}</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Aide-nous à comprendre.</div></div><button class="modal-close">×</button></div>
+      <div class="modal" style="max-width:580px;">
+        <div class="modal-header"><div><div class="modal-title">${isRef ? '👤 Trouver mon écoutant' : '💬 Nouvelle demande'}</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Remplis ce formulaire : notre bot te mettra en relation.</div></div><button class="modal-close">×</button></div>
         <div class="modal-body">
-          <div class="field"><label>🎯 Motif principal</label><div class="checkbox-list">${MOTIFS.map(m => `<label class="checkbox-item"><input type="checkbox" name="motif" value="${m}"><span class="checkbox-box"></span><span class="checkbox-label">${m}</span></label>`).join('')}</div></div>
-          <div class="field"><label>🚦 Urgence</label><div class="urgence-picker">${[1,2,3,4,5].map(n => `<button type="button" class="urgence-btn" data-urg="${n}">${'🔴'.repeat(n)}${'⚪'.repeat(5-n)}</button>`).join('')}</div><p class="field-hint" id="urgh">3/5</p></div>
-          <div class="field"><label>📝 Quelques mots</label><textarea id="cvmots" maxlength="500" style="min-height:100px;"></textarea></div>
+          <div class="section-label" style="margin-top:0;">GÉNÉRAL</div>
+          <div class="field"><label>🎯 Motif</label><div class="checkbox-list">${MOTIFS.map(m => `<label class="checkbox-item"><input type="checkbox" name="motif" value="${m}"><span class="checkbox-box"></span><span class="checkbox-label">${m}</span></label>`).join('')}</div></div>
+          <div class="field"><label>🚦 Niveau d'urgence (/5)</label><div class="urgence-picker">${[1,2,3,4,5].map(n => `<button type="button" class="urgence-btn" data-urg="${n}">${'🔴'.repeat(n)}${'⚪'.repeat(5-n)}</button>`).join('')}</div><p class="field-hint" id="urgh">3/5</p></div>
+          <div class="field"><label>💬 Ce que tu attends de l'échange</label><select id="cvatt">${ATTENTES_ECHANGE.map(a => `<option value="${a}">${a}</option>`).join('')}</select></div>
+
+          <div class="section-label">PRÉFÉRENCE ÉCOUTANT</div>
+          <div class="field-row">
+            <div class="field"><label>🎂 Tranche d'âge</label><select id="cvage">${TRANCHES_AGE.map(a => `<option value="${a}">${a}</option>`).join('')}</select></div>
+            <div class="field"><label>👤 Genre</label><select id="cvgen">${GENRES_ECO.map(g => `<option value="${g}">${g}</option>`).join('')}</select></div>
+          </div>
+          <div class="field"><label>🎓 Type</label><select id="cvtyp">${TYPES_ECO.map(t => `<option value="${t}">${t}</option>`).join('')}</select></div>
+
+          <div class="field"><label>📝 Quelques mots ? (facultatif)</label><textarea id="cvmots" maxlength="600" style="min-height:90px;" placeholder="Tu peux poser le contexte ici..."></textarea></div>
         </div>
         <div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="cvsub">${isRef ? 'Envoyer' : 'Lancer'}</button></div>
       </div>`, ov => { ov.querySelector('.modal-close').addEventListener('click', () => { ov.remove(); resolve(null); }); });
+
     const mCbs = overlay.querySelectorAll('input[name="motif"]');
     mCbs.forEach(cb => cb.addEventListener('change', () => {
       if (cb.checked) { mCbs.forEach(o => { if (o !== cb) o.checked = false; }); motif = cb.value; } else motif = '';
@@ -589,16 +628,20 @@ function openConvForm(type) {
       overlay.querySelector('#urgh').textContent = urgLabels[urgence];
     }));
     overlay.querySelector('.urgence-btn[data-urg="3"]')?.classList.add('active');
+    overlay.querySelector('#cvatt').addEventListener('change', e => { attente = e.target.value; });
+    overlay.querySelector('#cvage').addEventListener('change', e => { prefAge = e.target.value; });
+    overlay.querySelector('#cvgen').addEventListener('change', e => { prefGenre = e.target.value; });
+    overlay.querySelector('#cvtyp').addEventListener('change', e => { prefType = e.target.value; });
     overlay.querySelector('#cvmots').addEventListener('input', e => { mots = e.target.value; });
     overlay.querySelector('#cvsub').addEventListener('click', () => {
       if (!motif) { notify('Choisis un motif.', 'warning'); return; }
       overlay.remove();
-      resolve({ motif, urgence, mots: mots.trim() });
+      resolve({ motif, urgence, attente, prefAge, prefGenre, prefType, mots: mots.trim() });
     });
   });
 }
 
-// CONVERSATIONS MEMBRE
+// CONVERSATIONS MEMBRE + BOT AUTO-DISPATCH
 async function findExistingConversation(type) {
   if (!currentUser) return null;
   try {
@@ -607,6 +650,55 @@ async function findExistingConversation(type) {
   } catch (e) {}
   return null;
 }
+
+async function runBotAutoDispatch(conv, fd) {
+  try {
+    // 1. Message de début verrouillé (récapitulatif formulaire + délai 5 min à 24h)
+    const recap = `🤖 [Bot Iphax — Récapitulatif verrouillé]\n• Motif : ${fd.motif}\n• Urgence : ${fd.urgence}/5\n• Attente : ${fd.attente}\n• Préférences : ${fd.prefAge} | ${fd.prefGenre} | ${fd.prefType}${fd.mots ? `\n• Mots : "${fd.mots}"` : ''}\n\n⏳ Merci pour ta confiance. Un écoutant va te répondre dans un délai de 5 minutes à 24h.`;
+    await supabase.from('conversation_messages').insert({
+      conversation_id: conv.id, text: recap, sender_id: currentUser.id, sender_name: '🤖 Bot Iphax', sender_role: 'bot'
+    });
+
+    if (fd.urgence === 5) {
+      await supabase.from('conversation_messages').insert({
+        conversation_id: conv.id,
+        text: "🚨 [Urgence] Si tu es en danger immédiat, appelle tout de suite le 3114 (Prévention suicide), le 119 (Enfance en danger), le 3018 (Harcèlement) ou le 15 / 112.",
+        sender_id: currentUser.id, sender_name: '🤖 Bot Iphax', sender_role: 'bot'
+      });
+    }
+
+    // 2. Recherche d'un écoutant disponible correspondant aux critères
+    const { data: ecoutants } = await supabase.from('users_public').select('*').in('role', ['ecoutant', 'responsable', 'chef_service']);
+    let candidates = (ecoutants || []).filter(e => e.id !== currentUser.id);
+    if (fd.prefType === 'Pro') candidates = candidates.filter(e => ['responsable', 'chef_service'].includes(e.role));
+
+    if (candidates.length > 0) {
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      await supabase.from('conversations').update({
+        status: 'claimed', claimed_by: chosen.id, claimed_by_name: chosen.display_name || 'Écoutant', claimed_at: new Date().toISOString()
+      }).eq('id', conv.id);
+      await supabase.from('conversation_messages').insert({
+        conversation_id: conv.id,
+        text: `🤖 [Bot Iphax] Ta demande a été attribuée automatiquement à ${chosen.display_name || 'un écoutant'}. Il/elle te répondra dès que possible 💙`,
+        sender_id: currentUser.id, sender_name: '🤖 Bot Iphax', sender_role: 'bot'
+      });
+    } else {
+      // Aucun écoutant ne correspond -> alerte assistance + message membre
+      await supabase.from('conversation_messages').insert({
+        conversation_id: conv.id,
+        text: "🤖 [Bot Iphax] Aucun écoutant ne correspond exactement à tes critères pour le moment. L'assistance a été prévenue et va venir t'aider rapidement 💙",
+        sender_id: currentUser.id, sender_name: '🤖 Bot Iphax', sender_role: 'bot'
+      });
+      await supabase.from('signalements').insert({
+        conv_id: conv.id, titre: '🤖 Bot : Aucun écoutant pour ces critères',
+        categorie: '🤖 Assistance Bot',
+        raison: `Critères non matchés (${fd.motif}, ${fd.prefAge}, ${fd.prefGenre}, ${fd.prefType}). L'assistance doit intervenir.`,
+        member_id: currentUser.id, member_name: currentUserData?.display_name || 'Membre', status: 'pending'
+      });
+    }
+  } catch (e) { console.warn('Bot dispatch info:', e); }
+}
+
 async function createConversation(type, fd) {
   if (!currentUser) return null;
   try {
@@ -614,23 +706,19 @@ async function createConversation(type, fd) {
       member_id: currentUser.id,
       member_name: currentUserData?.display_name || 'Membre',
       member_username: currentUserData?.username || 'membre',
-      status: 'waiting',
-      claimed_by: null,
-      claimed_by_name: null,
-      type,
-      motif: fd.motif,
-      urgence: fd.urgence,
-      mots: fd.mots || '',
+      status: 'waiting', claimed_by: null, claimed_by_name: null,
+      type, motif: fd.motif, urgence: fd.urgence, mots: fd.mots || '',
       last_message: fd.mots ? fd.mots.substring(0, 60) : '(nouvelle demande)',
-      last_message_at: new Date().toISOString(),
-      last_message_from: currentUser.id
+      last_message_at: new Date().toISOString(), last_message_from: currentUser.id
     };
     const { data, error } = await supabase.from('conversations').insert(nc).select().single();
     if (error) throw error;
     await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Membre')}</strong> a lancé une nouvelle conversation`);
+    await runBotAutoDispatch(data, fd);
     return data;
   } catch (e) { notify('Impossible de créer.', 'error'); return null; }
 }
+
 async function openMemberChat(type) {
   const chatType = type === 'mon-ecoutant' ? 'referent' : 'ephemere';
   const existing = await findExistingConversation(chatType);
@@ -649,8 +737,10 @@ async function openMemberChat(type) {
   memberConvId = conv.id;
   startMemberChatListener(conv.id);
 }
+
 function startMemberChatListener(convId) {
   if (memberChatUnsub) { memberChatUnsub(); memberChatUnsub = null; }
+  if (memberWaitTimer) { clearTimeout(memberWaitTimer); memberWaitTimer = null; }
   const messagesEl = $('chat-messages'); if (!messagesEl) return;
   messagesEl.innerHTML = '<p class="empty-state">Chargement...</p>';
 
@@ -669,9 +759,9 @@ function startMemberChatListener(convId) {
       if (!data || data.length === 0) { messagesEl.innerHTML = '<p class="empty-state">Dis bonjour 💙</p>'; return; }
       messagesEl.innerHTML = '';
       data.forEach(msg => {
-        const isMe = msg.sender_id === currentUser.id;
+        const isMe = msg.sender_id === currentUser.id && msg.sender_role !== 'bot';
         const div = document.createElement('div'); div.className = 'chat-msg ' + (isMe ? 'me' : 'them');
-        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.created_at)}</span>`;
+        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatDateTime(msg.created_at)}</span>`;
         messagesEl.appendChild(div);
       });
       messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -681,13 +771,30 @@ function startMemberChatListener(convId) {
   refreshConvStatus();
   refreshMsgs();
 
+  // Bot : message d'attente prolongée + mot gentil si attente > 2 min sans réponse humaine
+  memberWaitTimer = setTimeout(async () => {
+    const { data: c } = await supabase.from('conversations').select('status').eq('id', convId).maybeSingle();
+    if (c && c.status === 'waiting') {
+      const tip = BOT_MESSAGES_SOUTIEN[Math.floor(Math.random() * BOT_MESSAGES_SOUTIEN.length)];
+      await supabase.from('conversation_messages').insert({
+        conversation_id: convId,
+        text: `🤖 [Bot Iphax — Attente prolongée] L'attente est un peu plus longue que prévu. ${tip}`,
+        sender_id: currentUser.id, sender_name: '🤖 Bot Iphax', sender_role: 'bot'
+      });
+    }
+  }, 120000);
+
   const ch = supabase.channel(`member-chat-${convId}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations', filter: `id=eq.${convId}` }, refreshConvStatus)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_messages', filter: `conversation_id=eq.${convId}` }, refreshMsgs)
     .subscribe();
 
-  memberChatUnsub = () => { supabase.removeChannel(ch); };
+  memberChatUnsub = () => {
+    if (memberWaitTimer) { clearTimeout(memberWaitTimer); memberWaitTimer = null; }
+    supabase.removeChannel(ch);
+  };
 }
+
 async function sendMemberMessage(e) {
   e.preventDefault();
   const input = $('chat-input'); const text = input.value.trim();
@@ -695,23 +802,39 @@ async function sendMemberMessage(e) {
   input.value = '';
   try {
     const { error } = await supabase.from('conversation_messages').insert({
-      conversation_id: memberConvId,
-      text,
-      sender_id: currentUser.id,
-      sender_name: currentUserData?.display_name || 'Membre',
-      sender_role: 'membre'
+      conversation_id: memberConvId, text, sender_id: currentUser.id,
+      sender_name: currentUserData?.display_name || 'Membre', sender_role: 'membre'
     });
     if (error) throw error;
     await supabase.from('conversations').update({
-      last_message: text.substring(0, 60),
-      last_message_at: new Date().toISOString(),
-      last_message_from: currentUser.id
+      last_message: text.substring(0, 60), last_message_at: new Date().toISOString(), last_message_from: currentUser.id
     }).eq('id', memberConvId);
   } catch (err) {
     console.error('Erreur sendMessage:', err);
     notify('Erreur : ' + err.message, 'error');
   }
 }
+
+function maybeOpenEvaluation() {
+  if (Math.random() > 0.35) return; // Occasionnelle (~1 fois sur 3) et facultative
+  openModal(`
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-header"><div><div class="modal-title">💙 Ton avis (facultatif)</div><div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Tu peux passer si tu veux.</div></div><button class="modal-close">×</button></div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="field"><label>Est-ce que tu t'es senti écouté·e ?</label><select id="ev-1"><option>Oui, beaucoup</option><option>Plutôt oui</option><option>Moyen</option><option>Pas vraiment</option></select></div>
+        <div class="field"><label>L'échange t'a-t-il été utile ?</label><select id="ev-2"><option>Oui</option><option>Un peu</option><option>Non</option></select></div>
+        <div class="field"><label>Un problème rencontré ? (facultatif)</label><input type="text" id="ev-3" maxlength="200" placeholder="Rien à signaler..."></div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-ghost modal-close">Passer</button><button class="btn btn-primary" id="ev-send">Envoyer</button></div>
+    </div>
+  `, ov => {
+    ov.querySelector('#ev-send').addEventListener('click', () => {
+      ov.remove();
+      notify('Merci pour ton retour 💙', 'success');
+    });
+  });
+}
+
 async function quitMemberChat() {
   if (!memberConvId) return;
   if (!confirm('Quitter ?')) return;
@@ -720,8 +843,8 @@ async function quitMemberChat() {
   try { await supabase.from('conversations').update({ status: 'abandoned', abandoned_at: new Date().toISOString() }).eq('id', convId); } catch (e) {}
   memberConvId = null;
   openPage('app-membre', 'ecouter'); setActiveNav('app-membre', 'ecouter');
+  setTimeout(maybeOpenEvaluation, 400);
 }
-
 // ═══════════════════════════════════════════════════════════════════════════
 // INIT ÉCOUTANT
 // ═══════════════════════════════════════════════════════════════════════════
@@ -730,6 +853,42 @@ function initEcoutant() {
   startAttenteListener();
   startMesConvsListener();
   startResoluesListener();
+
+  // Barre de disponibilité écoutant
+  const statusBar = $('eco-status-bar');
+  if (statusBar && !statusBar.dataset.bound) {
+    statusBar.dataset.bound = '1';
+    statusBar.querySelectorAll('[data-eco-status]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.ecoStatus === ecoStatus);
+      btn.addEventListener('click', () => {
+        ecoStatus = btn.dataset.ecoStatus;
+        localStorage.setItem('iphax_eco_status', ecoStatus);
+        statusBar.querySelectorAll('[data-eco-status]').forEach(b => b.classList.toggle('active', b === btn));
+        notify(`Statut : ${btn.textContent.trim()}`, 'success');
+      });
+    });
+  }
+
+  // Filtres Écoutant (en-attente & mes-convs)
+  document.querySelectorAll('#app-ecoutant .mini-content[data-mini-content="en-attente"] .filter').forEach(btn => {
+    if (btn.dataset.bound) return; btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      btn.parentElement.querySelectorAll('.filter').forEach(x => x.classList.remove('active'));
+      btn.classList.add('active');
+      ecoAttenteFilter = btn.textContent.trim();
+      renderAttente();
+    });
+  });
+  document.querySelectorAll('#app-ecoutant .mini-content[data-mini-content="mes-convs"] .filter').forEach(btn => {
+    if (btn.dataset.bound) return; btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      btn.parentElement.querySelectorAll('.filter').forEach(x => x.classList.remove('active'));
+      btn.classList.add('active');
+      ecoMesFilter = btn.textContent.trim();
+      renderMesConvs();
+    });
+  });
+
   document.querySelectorAll('#app-ecoutant .mini-tab').forEach(tab => {
     if (tab.dataset.bound) return; tab.dataset.bound = '1';
     tab.addEventListener('click', () => {
@@ -740,6 +899,7 @@ function initEcoutant() {
       page.querySelectorAll('.mini-content').forEach(x => x.classList.remove('active'));
       const content = page.querySelector(`.mini-content[data-mini-content="${tab.dataset.mini}"]`);
       if (content) content.classList.add('active');
+      if (tab.dataset.mini === 'stats') renderEcoDashboardStats();
     });
   });
   startEcoNewsListener('news-eco-dynamic');
@@ -765,12 +925,30 @@ function initEcoutant() {
   }
 }
 
+function renderEcoDashboardStats() {
+  const c = $('eco-dashboard-stats'); if (!c) return;
+  const unreadCount = ecoMesCache.filter(isUnread).length;
+  c.innerHTML = `
+    <div class="dev-stat-card"><div class="dev-stat-icon">💬</div><div class="dev-stat-value">${ecoMesCache.length}</div><div class="dev-stat-label">Convs en cours</div></div>
+    <div class="dev-stat-card"><div class="dev-stat-icon">🔥</div><div class="dev-stat-value">${ecoAttenteCache.length}</div><div class="dev-stat-label">En attente</div></div>
+    <div class="dev-stat-card"><div class="dev-stat-icon">📩</div><div class="dev-stat-value">${unreadCount}</div><div class="dev-stat-label">Non lues</div></div>
+    <div class="dev-stat-card"><div class="dev-stat-icon">✅</div><div class="dev-stat-value">${ecoResoluesCache.length}</div><div class="dev-stat-label">Résolues</div></div>
+  `;
+}
+
 async function fetchEcoNotesMap(convIds) {
   if (!convIds || convIds.length === 0) return {};
   const { data } = await supabase.from('conversation_internal_notes').select('*').in('conv_id', convIds);
   const map = {};
   (data || []).forEach(n => { map[n.conv_id] = n; });
   return map;
+}
+
+function applyConvFilter(list, filterName) {
+  if (filterName === 'Non lus') return list.filter(isUnread);
+  if (filterName === 'Sans réponse') return list.filter(x => x.last_message_from === x.member_id);
+  if (filterName === 'Marqués') return list.filter(x => x.marked);
+  return list;
 }
 
 function startAttenteListener() {
@@ -788,7 +966,8 @@ function startAttenteListener() {
 }
 function renderAttente() {
   const c = $('convs-en-attente'), badge = $('badge-attente'); if (!c) return;
-  let convs = [...ecoAttenteCache].sort((a, b) => { const uA = a.urgence || 0, uB = b.urgence || 0; if (uB !== uA) return uB - uA; return toMs(a.created_at) - toMs(b.created_at); });
+  let convs = applyConvFilter([...ecoAttenteCache], ecoAttenteFilter)
+    .sort((a, b) => { const uA = a.urgence || 0, uB = b.urgence || 0; if (uB !== uA) return uB - uA; return toMs(a.created_at) - toMs(b.created_at); });
   if (badge) { if (ecoAttenteCache.length > 0) { badge.textContent = ecoAttenteCache.length; badge.style.display = 'inline-block'; } else badge.style.display = 'none'; }
   if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation en attente ✨</p>'; return; }
   c.innerHTML = convs.map(x => {
@@ -804,10 +983,8 @@ async function claimConversation(convId) {
     const { data } = await supabase.from('conversations').select('status, claimed_by').eq('id', convId).single();
     if (!data || data.status !== 'waiting' || data.claimed_by) { notify('Déjà prise.', 'warning'); return; }
     const { error } = await supabase.from('conversations').update({
-      status: 'claimed',
-      claimed_by: currentUser.id,
-      claimed_by_name: currentUserData?.display_name || 'Écoutant',
-      claimed_at: new Date().toISOString()
+      status: 'claimed', claimed_by: currentUser.id,
+      claimed_by_name: currentUserData?.display_name || 'Écoutant', claimed_at: new Date().toISOString()
     }).eq('id', convId).eq('status', 'waiting');
     if (error) throw error;
     await logAction('conversation', `<strong>${escapeHtml(currentUserData?.display_name || 'Écoutant')}</strong> a pris en charge une conversation`);
@@ -832,7 +1009,8 @@ function startMesConvsListener() {
 }
 function renderMesConvs() {
   const c = $('convs-mes'); if (!c) return;
-  let convs = [...ecoMesCache].sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return toMs(b.last_message_at) - toMs(a.last_message_at); });
+  let convs = applyConvFilter([...ecoMesCache], ecoMesFilter)
+    .sort((a, b) => { if (a.pinned && !b.pinned) return -1; if (!a.pinned && b.pinned) return 1; return toMs(b.last_message_at) - toMs(a.last_message_at); });
   if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation.</p>'; return; }
   c.innerHTML = convs.map(x => {
     const mk = x.marked ? '<span class="conv-marked">⭐</span>' : '';
@@ -904,9 +1082,9 @@ function startEcoChatListener(convId) {
       if (!data || data.length === 0) { mEl.innerHTML = '<p class="empty-state">Aucun message.</p>'; return; }
       mEl.innerHTML = '';
       data.forEach(msg => {
-        const isMe = msg.sender_id === currentUser.id;
+        const isMe = msg.sender_id === currentUser.id && msg.sender_role !== 'bot';
         const div = document.createElement('div'); div.className = 'chat-msg ' + (isMe ? 'me' : 'them');
-        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatTime(msg.created_at)}</span>`;
+        div.innerHTML = `${escapeHtml(msg.text)}<span class="chat-msg-time">${formatDateTime(msg.created_at)}</span>`;
         mEl.appendChild(div);
       });
       mEl.scrollTop = mEl.scrollHeight;
@@ -931,9 +1109,7 @@ async function sendEcoMessage(e) {
     });
     if (error) throw error;
     await supabase.from('conversations').update({
-      last_message: text.substring(0, 60),
-      last_message_at: new Date().toISOString(),
-      last_message_from: currentUser.id
+      last_message: text.substring(0, 60), last_message_at: new Date().toISOString(), last_message_from: currentUser.id
     }).eq('id', ecoConvId);
   } catch (err) {
     console.error('Erreur sendEcoMessage:', err);
@@ -1476,8 +1652,7 @@ function openAvatarPicker(data) {
       const { error } = await supabase.from('profiles').update({ avatar: b.dataset.avatar }).eq('id', currentUser.id);
       if (error) throw error;
       currentUserData.avatar = b.dataset.avatar;
-      ov.remove();
-      refreshProfils();
+      ov.remove(); refreshProfils();
     } catch (e) { notify('Erreur', 'error'); }
   }));
 }
@@ -1493,8 +1668,7 @@ function openEditDisplayName() {
       const now = new Date().toISOString();
       const { error } = await supabase.from('profiles').update({ display_name: v, last_display_name_change: now }).eq('id', currentUser.id);
       if (error) throw error;
-      currentUserData.display_name = v;
-      currentUserData.last_display_name_change = now;
+      currentUserData.display_name = v; currentUserData.last_display_name_change = now;
       ov.remove(); refreshProfils(); notify('Enregistré ✅', 'success');
     } catch (e) { notify('Erreur', 'error'); }
   });
@@ -1550,10 +1724,7 @@ function openChangePassword() {
       const { error: updErr } = await supabase.auth.updateUser({ password: n });
       if (updErr) throw updErr;
       ov.remove(); notify('Mot de passe changé ✅', 'success');
-    } catch (err) {
-      e.style.color = 'var(--error)';
-      e.textContent = '❌ ' + (err.message || 'Erreur');
-    }
+    } catch (err) { e.style.color = 'var(--error)'; e.textContent = '❌ ' + (err.message || 'Erreur'); }
   });
 }
 function openCustomTheme() {
@@ -1585,7 +1756,8 @@ function openSettingsModal() {
           <button class="btn btn-ghost btn-full" id="s-pw" style="justify-content:flex-start;">🔑 Changer mot de passe</button>
         </div>
         <div class="field" style="margin-top:24px;"><label style="font-size:14px;color:var(--text-primary);font-weight:600;">🎬 À propos</label>
-          <button class="btn btn-ghost btn-full" id="s-credits" style="justify-content:flex-start;">🎬 Voir les crédits</button>
+          <button class="btn btn-ghost btn-full" id="s-guide" style="justify-content:flex-start;">👋 Revoir le guide</button>
+          <button class="btn btn-ghost btn-full" id="s-credits" style="justify-content:flex-start;margin-top:8px;">🎬 Voir les crédits</button>
         </div>
         <div class="field" style="margin-top:24px;"><label style="font-size:14px;color:var(--text-primary);font-weight:600;">ℹ️ Infos</label>
           <div style="padding:12px;background:rgba(10,26,61,0.5);border-radius:var(--radius-sm);font-size:13px;color:var(--text-secondary);">📧 ${escapeHtml(currentUserData?.email || '—')}<br>🎂 ${escapeHtml(currentUserData?.birthdate || '—')}</div>
@@ -1615,6 +1787,7 @@ function openSettingsModal() {
   ov.querySelector('#s-un').addEventListener('click', () => { ov.remove(); setTimeout(openEditUsername, 150); });
   ov.querySelector('#s-bio').addEventListener('click', () => { ov.remove(); setTimeout(openEditBio, 150); });
   ov.querySelector('#s-pw').addEventListener('click', () => { ov.remove(); setTimeout(openChangePassword, 150); });
+  ov.querySelector('#s-guide').addEventListener('click', () => { ov.remove(); setTimeout(() => openOnboardingGuide(true), 150); });
   ov.querySelector('#s-credits').addEventListener('click', () => {
     ov.remove();
     setTimeout(() => {
@@ -1660,6 +1833,16 @@ function initAdmin() {
       if (p) { p.querySelectorAll('.mini-content').forEach(x => x.classList.remove('active')); const cc = p.querySelector(`.mini-content[data-mini-content="${t.dataset.mini}"]`); if (cc) cc.classList.add('active'); }
     }));
   });
+  document.querySelectorAll('#app-admin .mini-content[data-mini-content="actives"] .filter').forEach(btn => {
+    if (btn.dataset.bound) return; btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      btn.parentElement.querySelectorAll('.filter').forEach(x => x.classList.remove('active'));
+      btn.classList.add('active');
+      adminConvFilter = btn.textContent.trim();
+      loadAdminConvs();
+    });
+  });
+
   loadAdminNews(); loadAdminDemandes(); loadAdminMembres(''); loadAdminEcoutants(''); loadAdminConvs(); loadAdminSignalements();
   ['admin-search-membres','admin-search-ecoutants','admin-search-users'].forEach(id => {
     const i = $(id); if (!i || i.dataset.bound) return; i.dataset.bound = '1';
@@ -1673,7 +1856,6 @@ function initAdmin() {
   const bn = $('btn-admin-new-news');
   if (bn && !bn.dataset.bound) { bn.dataset.bound = '1'; bn.addEventListener('click', openCreateNewsModal); }
   loadFilsList('admin');
-
   loadDevStats();
   bindDevTabs();
 
@@ -1684,16 +1866,16 @@ function initAdmin() {
   }
 }
 function openCreateNewsModal() {
-  const ov = openModal(`<div class="modal" style="max-width:520px;"><div class="modal-header"><div class="modal-title">📰 Nouvelle news</div><button class="modal-close">×</button></div><div class="modal-body"><div class="field"><label>Type</label><select id="nt" style="width:100%;padding:12px;background:var(--bg-input);border:1.5px solid var(--border);border-radius:var(--radius-md);color:var(--text-primary);font-family:inherit;"><option value="📰 Annonce">📰 Annonce</option><option value="🎉 Événement">🎉 Événement</option><option value="💬 Témoignage">💬 Témoignage</option><option value="🆕 Nouveau contenu">🆕 Nouveau contenu</option><option value="📌 Épinglé">📌 Épinglé</option></select></div><div class="field" style="margin-top:14px;"><label>Titre</label><input type="text" id="nti" maxlength="100"></div><div class="field" style="margin-top:14px;"><label>Contenu</label><textarea id="nc" style="min-height:140px;"></textarea></div></div><div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="ns">Publier</button></div></div>`);
+  const ov = openModal(`<div class="modal" style="max-width:520px;"><div class="modal-header"><div class="modal-title">📰 Nouvelle annonce</div><button class="modal-close">×</button></div><div class="modal-body"><div class="field"><label>Type</label><select id="nt" style="width:100%;padding:12px;background:var(--bg-input);border:1.5px solid var(--border);border-radius:var(--radius-md);color:var(--text-primary);font-family:inherit;"><option value="📰 Annonce">📰 Annonce</option><option value="🎉 Événement">🎉 Événement</option><option value="💬 Témoignage">💬 Témoignage</option><option value="🆕 Nouveau contenu">🆕 Nouveau contenu</option><option value="📌 Épinglé">📌 Épinglé</option></select></div><div class="field" style="margin-top:14px;"><label>Destinataires</label><select id="ncible" style="width:100%;padding:12px;background:var(--bg-input);border:1.5px solid var(--border);border-radius:var(--radius-md);color:var(--text-primary);font-family:inherit;"><option value="Tous">🌐 Tous les membres d'Iphax</option><option value="Membres">👤 Utilisateurs uniquement</option><option value="Écoutants">🧑‍⚕️ Écoutants uniquement</option><option value="Pros">🎓 Professionnels uniquement</option></select></div><div class="field" style="margin-top:14px;"><label>Titre</label><input type="text" id="nti" maxlength="100"></div><div class="field" style="margin-top:14px;"><label>Contenu</label><textarea id="nc" style="min-height:140px;"></textarea></div></div><div class="modal-footer"><button class="btn btn-ghost modal-close">Annuler</button><button class="btn btn-primary" id="ns">Publier</button></div></div>`);
   ov.querySelector('#ns').addEventListener('click', async () => {
-    const type = ov.querySelector('#nt').value, title = ov.querySelector('#nti').value.trim(), content = ov.querySelector('#nc').value.trim();
+    const type = ov.querySelector('#nt').value, cible = ov.querySelector('#ncible').value, title = ov.querySelector('#nti').value.trim(), content = ov.querySelector('#nc').value.trim();
     if (!title || !content) { notify('Titre + contenu obligatoires', 'warning'); return; }
     try {
       const { error } = await supabase.from('news').insert({
-        type, title, content, author_id: currentUser.id, author_name: currentUserData?.display_name || 'Admin'
+        type: `${type} (${cible})`, title, content, author_id: currentUser.id, author_name: currentUserData?.display_name || 'Admin'
       });
       if (error) throw error;
-      ov.remove(); notify('News publiée ✅', 'success');
+      ov.remove(); notify('Annonce publiée ✅', 'success');
     } catch (e) { notify('Erreur : ' + e.message, 'error'); }
   });
 }
@@ -1782,7 +1964,9 @@ async function loadAdminConvs() {
   const c = $('admin-convs-list'); if (!c) return;
   try {
     const { data } = await supabase.from('conversations').select('*').in('status', ['waiting','claimed']).limit(100);
-    const convs = (data || []).sort((a, b) => (b.urgence || 0) - (a.urgence || 0));
+    let convs = (data || []).sort((a, b) => (b.urgence || 0) - (a.urgence || 0));
+    if (adminConvFilter.includes('5')) convs = convs.filter(x => x.urgence === 5);
+    else if (adminConvFilter.includes('4')) convs = convs.filter(x => x.urgence === 4);
     if (convs.length === 0) { c.innerHTML = '<p class="empty-state">Aucune conversation active ✨</p>'; return; }
     c.innerHTML = convs.map(x => {
       const urg = x.urgence || 0;
@@ -1795,14 +1979,38 @@ async function loadAdminConvs() {
 async function loadAdminSignalements() {
   const c = $('admin-signalements-list'); if (!c) return;
   try {
-    const { data } = await supabase.from('signalements').select('*').eq('status', 'pending');
+    const { data } = await supabase.from('signalements').select('*').eq('status', 'pending').order('created_at', { ascending: false });
     if (!data || data.length === 0) { c.innerHTML = '<p class="empty-state">Aucun signalement ✨</p>'; return; }
     c.innerHTML = '';
     data.forEach(sg => {
       const card = document.createElement('div'); card.className = 'card';
-      card.innerHTML = `<span class="card-badge" style="background:rgba(255,107,122,0.15);color:var(--error);">🚨 Signalement</span><h3>${escapeHtml(sg.member_name || 'Membre')}</h3><p><strong>Raison :</strong> ${escapeHtml(sg.raison || '')}</p><span class="card-meta">Signalé par ${escapeHtml(sg.ecoutant_name || 'Écoutant')}</span>`;
+      card.innerHTML = `
+        <span class="card-badge" style="background:rgba(255,107,122,0.15);color:var(--error);">🚨 Signalement</span>
+        <h3>${escapeHtml(sg.member_name || 'Membre')}</h3>
+        <p><strong>Raison :</strong> ${escapeHtml(sg.raison || '')}</p>
+        <span class="card-meta">Signalé par ${escapeHtml(sg.ecoutant_name || 'Écoutant')}</span>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="btn btn-primary btn-small" data-asig="ok" data-id="${sg.id}">✅ Traité</button>
+          <button class="btn btn-danger btn-small" data-asig="del" data-id="${sg.id}">🗑️ Supprimer</button>
+        </div>`;
       c.appendChild(card);
     });
+    c.querySelectorAll('[data-asig]').forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.id, act = btn.dataset.asig;
+      btn.disabled = true; btn.textContent = '⏳...';
+      try {
+        if (act === 'ok') {
+          await supabase.from('signalements').update({
+            status: 'handled', handled_at: new Date().toISOString(),
+            handled_by: currentUser.id, handled_by_name: currentUserData?.display_name || 'Admin'
+          }).eq('id', id);
+        } else {
+          await supabase.from('signalements').delete().eq('id', id);
+        }
+        notify('Fait ✅', 'success');
+        loadAdminSignalements();
+      } catch (e) { notify('Erreur', 'error'); btn.disabled = false; }
+    }));
   } catch (e) { c.innerHTML = '<p class="empty-state">Impossible de charger.</p>'; }
 }
 async function loadAdminUsersSearch(search) {
@@ -1818,7 +2026,7 @@ async function loadAdminUsersSearch(search) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — DASHBOARD
+// PANEL DEV — DASHBOARD & RÔLES & LOGS
 // ═══════════════════════════════════════════════════════════════════════════
 async function loadDevStats() {
   const c = $('dev-stats'); if (!c) return;
@@ -1826,7 +2034,7 @@ async function loadDevStats() {
   try {
     const [usersRes, convsRes, newsRes, sigRes, demRes] = await Promise.all([
       supabase.from('profiles').select('role').limit(500),
-      supabase.from('conversations').select('status').limit(500),
+      supabase.from('conversations').select('status, created_at, claimed_at').limit(500),
       supabase.from('news').select('id', { count: 'exact', head: true }),
       supabase.from('signalements').select('status').limit(500),
       supabase.from('demandes_fil').select('status').limit(500)
@@ -1838,10 +2046,14 @@ async function loadDevStats() {
     const sigPending = sigs.filter(x => x.status === 'pending').length;
     const demPending = dems.filter(x => x.status === 'pending').length;
 
+    const waits = convs.filter(x => x.claimed_at && x.created_at).map(x => (toMs(x.claimed_at) - toMs(x.created_at)) / 60000).filter(m => m >= 0);
+    const avgWait = waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) + ' min' : '—';
+
     c.innerHTML = `
       <div class="dev-stat-card"><div class="dev-stat-icon">👥</div><div class="dev-stat-value">${users.length}</div><div class="dev-stat-label">Utilisateurs</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">💬</div><div class="dev-stat-value">${convs.length}</div><div class="dev-stat-label">Conversations</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🧑‍⚕️</div><div class="dev-stat-value">${nbEcoutants}</div><div class="dev-stat-label">Écoutants</div></div>
+      <div class="dev-stat-card"><div class="dev-stat-icon">⏱️</div><div class="dev-stat-value">${avgWait}</div><div class="dev-stat-label">Attente moyenne</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🔥</div><div class="dev-stat-value">${convWaiting}</div><div class="dev-stat-label">En attente</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">🚨</div><div class="dev-stat-value">${sigPending}</div><div class="dev-stat-label">Signalements</div></div>
       <div class="dev-stat-card"><div class="dev-stat-icon">📥</div><div class="dev-stat-value">${demPending}</div><div class="dev-stat-label">Demandes</div></div>
@@ -1854,9 +2066,6 @@ async function loadDevStats() {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — GESTION DES RÔLES
-// ═══════════════════════════════════════════════════════════════════════════
 const DEV_ROLES_LIST = [
   { id: 'membre', label: '👤 Membre' }, { id: 'ecoutant', label: '🧑‍⚕️ Écoutant' },
   { id: 'responsable', label: '🎓 Responsable' }, { id: 'chef_service', label: '🏅 Chef de service' },
@@ -1911,27 +2120,20 @@ async function loadDevUsers(search) {
             { targetUid: uid, oldRole, newRole });
           sel.dataset.oldRole = newRole;
           notify(`Rôle mis à jour : ${LABELS_ROLES[newRole] || newRole}`, 'success');
-        } catch (e) {
-          sel.value = oldRole;
-          notify('Erreur : ' + e.message, 'error');
-        } finally { sel.disabled = false; }
+        } catch (e) { sel.value = oldRole; notify('Erreur : ' + e.message, 'error'); }
+        finally { sel.disabled = false; }
       });
     });
   } catch (e) { c.innerHTML = '<p class="empty-state">⚠️ Erreur de recherche.</p>'; }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — LOGS
-// ═══════════════════════════════════════════════════════════════════════════
 let unsubDevLogs = null, devLogsCache = [], devLogsFilter = 'all';
 const DEV_LOG_ICONS = { role: '👥', delete: '🗑️', signalement: '🚨', conversation: '💬', cgu: '📜' };
 
 async function logAction(type, text, extra = {}) {
   try {
     await supabase.from('logs').insert({
-      type, text, extra,
-      author_id: currentUser?.id || null,
-      author_name: currentUserData?.display_name || 'Système'
+      type, text, extra, author_id: currentUser?.id || null, author_name: currentUserData?.display_name || 'Système'
     });
   } catch (e) { console.warn('Impossible d\'écrire le log :', e); }
 }
@@ -1965,9 +2167,6 @@ function renderDevLogs() {
   }).join('');
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PANEL DEV — BINDING & SIGNALEMENTS & OUTILS
-// ═══════════════════════════════════════════════════════════════════════════
 function bindDevTabs() {
   document.querySelectorAll('#dev-tabs .mini-tab').forEach(tab => {
     if (tab.dataset.boundDev) return;
@@ -2082,8 +2281,7 @@ function openSignalForm() {
       const { error } = await supabase.from('signalements').insert({
         titre, categorie, raison: desc,
         member_id: currentUser.id, member_name: currentUserData?.display_name || 'Utilisateur',
-        ecoutant_id: currentUser.id, ecoutant_name: currentUserData?.display_name || 'Utilisateur',
-        status: 'pending'
+        ecoutant_id: currentUser.id, ecoutant_name: currentUserData?.display_name || 'Utilisateur', status: 'pending'
       });
       if (error) throw error;
       await logAction('signalement', `<strong>${escapeHtml(currentUserData?.display_name || 'Utilisateur')}</strong> a créé un signalement : <strong>${escapeHtml(titre)}</strong>`, { categorie });
@@ -2100,7 +2298,7 @@ document.addEventListener('click', (e) => {
 
 function initDevTools() {
   const ver = $('dev-version-text');
-  if (ver) ver.textContent = 'v1.0.0 — Bêta (Supabase)';
+  if (ver) ver.textContent = 'v1.1.0 — Bêta 2 (Supabase)';
   const fb = $('dev-firebase-status');
   if (fb) {
     if (supabase && currentUser) fb.textContent = '✅ Connecté (' + (currentUser.email || 'inconnu') + ')';
@@ -2150,14 +2348,12 @@ supabase.auth.onAuthStateChange(async (event, session) => {
       }
     } catch (e) {}
   } else {
-    currentUser = null;
-    currentUserData = null;
+    currentUser = null; currentUserData = null;
     [
       memberChatUnsub, ecoChatUnsub,
       unsubEcoAttente, unsubEcoMes, unsubEcoResolues,
       unsubAdminNews, unsubEcoNews, unsubAdminDemandes,
-      unsubFilPosts, unsubFilsList, unsubDemandesPerso,
-      unsubDevLogs
+      unsubFilPosts, unsubFilsList, unsubDemandesPerso, unsubDevLogs
     ].forEach(u => { if (typeof u === 'function') { try { u(); } catch (e) {} } });
     memberChatUnsub = null; ecoChatUnsub = null;
     unsubEcoAttente = null; unsubEcoMes = null; unsubEcoResolues = null;
@@ -2405,4 +2601,4 @@ async function activerNotifications() {
 // INIT GLOBAL
 // ═══════════════════════════════════════════════════════════════════════════
 setupFilsButtons();
-console.log('✅ main.js chargé et prêt (Supabase)');
+console.log('✅ main.js chargé et prêt (Supabase + Bot + Évolutions)');

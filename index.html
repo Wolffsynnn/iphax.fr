@@ -542,6 +542,43 @@
           <span class="grid-title">Mon écoute</span>
           <span class="grid-desc">Parler avec un écoutant</span>
         </button>
+        <button class="grid-card" data-target="aide">
+          <span class="grid-icon">❓</span>
+          <span class="grid-title">Centre d'aide</span>
+          <span class="grid-desc">FAQ &amp; support</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="page" data-page="aide">
+      <header class="page-header page-header-flex">
+        <div>
+          <h1 class="page-title">❓ Centre d'aide</h1>
+          <p class="page-subtitle">Questions fréquentes &amp; support</p>
+        </div>
+        <button class="btn-gear" id="btn-back-profil-aide" type="button">←</button>
+      </header>
+      <div class="feed" id="aide-content">
+        <article class="card">
+          <span class="card-badge">💬 Écoute</span>
+          <h3>Comment fonctionne une conversation ?</h3>
+          <p>Remplis le formulaire dans l'onglet <strong>Écouter</strong>. Notre système attribue automatiquement ta demande à un écoutant disponible correspondant à tes préférences. L'attente varie généralement de 5 minutes à 24h.</p>
+        </article>
+        <article class="card">
+          <span class="card-badge">🔒 Confidentialité</span>
+          <h3>Mes échanges sont-ils vraiment privés ?</h3>
+          <p>Oui. Ton journal intime, tes objectifs, tes rappels et tes échanges sont strictement confidentiels. Seule exception légale : en cas de danger grave et immédiat.</p>
+        </article>
+        <article class="card">
+          <span class="card-badge">🛠️ Technique</span>
+          <h3>Un problème technique ou un bug ?</h3>
+          <p>Tu peux vider le cache dans <strong>Paramètres → Reset thème</strong>, ou nous prévenir via le bouton <strong>🚨 Signaler</strong> sur ton profil.</p>
+        </article>
+        <article class="card card-pinned">
+          <span class="card-badge">📞 Urgences</span>
+          <h3>Besoin d'aide immédiate ?</h3>
+          <p>3114 (Prévention suicide) · 3018 (Harcèlement) · 119 (Enfance en danger) · 15 (SAMU) · 112 (Urgences).</p>
+        </article>
       </div>
     </div>
 
@@ -601,9 +638,16 @@
     </div>
 
     <div class="page" data-page="conversations">
-      <header class="page-header">
-        <h1 class="page-title">💬 Conversations</h1>
-        <p class="page-subtitle">Écoute et accompagne</p>
+      <header class="page-header page-header-flex">
+        <div>
+          <h1 class="page-title">💬 Conversations</h1>
+          <p class="page-subtitle">Écoute et accompagne</p>
+        </div>
+        <div class="filters" id="eco-status-bar" style="margin-bottom:0;">
+          <button class="filter active" data-eco-status="disponible" type="button">🟢 Dispo</button>
+          <button class="filter" data-eco-status="occupe" type="button">🟡 Occupé</button>
+          <button class="filter" data-eco-status="absent" type="button">🔴 Absent</button>
+        </div>
       </header>
 
       <div class="mini-tabs" id="mini-tabs-eco" data-active="en-attente">
@@ -648,7 +692,9 @@
       </div>
 
       <div class="mini-content" data-mini-content="stats">
-        <p class="empty-state">Stats personnelles à venir 📊</p>
+        <div id="eco-dashboard-stats" class="dev-stats">
+          <p class="empty-state">Chargement…</p>
+        </div>
       </div>
     </div>
 
@@ -777,10 +823,10 @@
     <div class="page active" data-page="admin-news">
       <header class="page-header page-header-flex">
         <div>
-          <h1 class="page-title">📰 News</h1>
-          <p class="page-subtitle">Crée et gère les news du collectif</p>
+          <h1 class="page-title">📰 News &amp; Annonces</h1>
+          <p class="page-subtitle">Crée et gère les annonces ciblées</p>
         </div>
-        <button class="btn btn-primary btn-small" id="btn-admin-new-news" type="button">➕ Créer une news</button>
+        <button class="btn btn-primary btn-small" id="btn-admin-new-news" type="button">➕ Créer une annonce</button>
       </header>
       <div class="feed" id="admin-news-list">
         <p class="empty-state">Chargement…</p>
